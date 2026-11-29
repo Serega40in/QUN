@@ -19,15 +19,13 @@ lb config \
   --architectures amd64 \
   --binary-images iso-hybrid \
   --debian-installer false \
-  --security false \
   --archive-areas "main contrib non-free-firmware" \
   --bootappend-live "boot=live components username=qun hostname=qun-os locales=en_US.UTF-8 keyboard-layouts=us persistence" \
   --iso-application "QUN OS" \
   --iso-publisher "QUN Community" \
   --iso-volume "QUN_OS"
 
-mkdir -p config/archives config/package-lists config/includes.chroot/usr/share/backgrounds/qun
-printf '%s\n' 'deb http://security.debian.org/debian-security bookworm-security main contrib non-free-firmware' > config/archives/debian-security.list.chroot
+mkdir -p config/package-lists config/includes.chroot/usr/share/backgrounds/qun
 cp "$ROOT/config/package-lists/qun.list.chroot" config/package-lists/
 cp "$ROOT/config/includes.chroot/usr/share/backgrounds/qun/qun-wallpaper.svg" config/includes.chroot/usr/share/backgrounds/qun/
 
