@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desktop Control — прототип</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#111c2e;--panel2:#17243a;--line:#263954;--text:#edf4ff;--muted:#91a5c1;--blue:#6aa9ff;--green:#4ed6a1;--amber:#f7c66a;--red:#ff7f8a}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 75% -10%,#1c3559 0,transparent 35%),var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+button,input{font:inherit}button{cursor:pointer;border:1px solid var(--line);border-radius:10px;padding:10px 13px;background:var(--panel2);color:var(--text)}button:hover{border-color:var(--blue)}button.primary{background:var(--blue);color:#061427;border-color:transparent;font-weight:700}button:disabled{opacity:.45;cursor:not-allowed}
+.layout{display:grid;grid-template-columns:235px minmax(0,1fr);min-height:100vh}.side{padding:24px 16px;border-right:1px solid var(--line);background:#0b1424}.brand{display:flex;align-items:center;gap:10px;font-size:17px;font-weight:800;margin-bottom:28px}.logo{display:grid;place-items:center;width:34px;height:34px;border-radius:11px;background:linear-gradient(135deg,#7cc5ff,#62e0b0);color:#092038;font-weight:900}.nav{display:grid;gap:7px}.nav button{text-align:left;background:transparent;border-color:transparent;color:var(--muted)}.nav button.active{background:#1b2b43;color:var(--text);border-color:#2b4668}.side-note{margin-top:30px;color:var(--muted);font-size:12px}.main{padding:28px;max-width:1450px;width:100%;margin:auto}.top{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:22px}.eyebrow{color:var(--green);font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:800}h1{font-size:clamp(25px,3vw,34px);line-height:1.15;margin:7px 0}p{margin:0;color:var(--muted)}.pill{display:inline-flex;align-items:center;gap:7px;padding:7px 10px;border:1px solid #6b5429;border-radius:99px;background:#302818;color:#ffdc91;font-size:12px;white-space:nowrap}.dot{width:7px;height:7px;border-radius:50%;background:var(--green);display:inline-block}.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin:18px 0}.card{background:linear-gradient(180deg,#142138,#101a2b);border:1px solid var(--line);border-radius:15px;padding:17px;min-width:0}.stat-label{color:var(--muted);font-size:12px}.stat-value{font-size:26px;font-weight:750;margin:6px 0 2px}.stat-foot{font-size:12px;color:var(--muted)}.columns{display:grid;grid-template-columns:minmax(260px,.78fr) minmax(0,1.5fr);gap:14px}.section-title{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}.section-title h2{font-size:15px;margin:0}.small{font-size:12px;color:var(--muted)}.device{display:flex;gap:12px;align-items:center;padding:13px;border:1px solid var(--line);border-radius:12px;margin-top:9px;cursor:pointer}.device.selected{border-color:var(--blue);background:#182b45}.device-icon{display:grid;place-items:center;width:39px;height:39px;background:#223653;border-radius:11px;font-size:19px}.device-name{font-weight:700}.device-meta{font-size:12px;color:var(--muted)}.device-status{margin-left:auto;font-size:11px;color:var(--green)}.screen{background:#070c14;border:1px solid #2a3d57;border-radius:12px;min-height:220px;display:grid;place-items:center;overflow:hidden;position:relative}.screen-content{text-align:center;padding:20px}.screen-icon{font-size:40px;margin-bottom:9px}.screen-label{font-weight:700}.screen-sub{font-size:12px;color:var(--muted);max-width:310px;margin:5px auto 13px}.screen-actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}.tabs{display:flex;gap:7px;flex-wrap:wrap;margin:15px 0}.tabs button{padding:8px 11px;font-size:12px}.tabs button.active{border-color:var(--blue);background:#1c3556}.terminal{background:#070d17;border:1px solid #263954;border-radius:11px;padding:14px;min-height:150px;font:12px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace;color:#c4d7f0;white-space:pre-wrap;overflow-wrap:anywhere}.terminal .good{color:var(--green)}.terminal .warn{color:var(--amber)}.command-row{display:flex;gap:8px;margin-top:10px}.command-row input{min-width:0;flex:1;background:#0b1423;border:1px solid var(--line);border-radius:10px;padding:10px;color:var(--text)}.command-row input:focus{outline:1px solid var(--blue)}.footer{margin-top:16px;display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:11px}.notice{border:1px solid #6b5429;background:#241e14;color:#f8dca0;border-radius:11px;padding:11px 13px;margin:16px 0;font-size:12px}.hide{display:none!important}
+@media(max-width:900px){.layout{grid-template-columns:1fr}.side{border-right:0;border-bottom:1px solid var(--line);padding:13px 16px}.brand{margin:0}.nav{display:flex;overflow:auto;margin-top:12px}.nav button{white-space:nowrap;padding:8px}.side-note{display:none}.main{padding:18px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.columns{grid-template-columns:1fr}}
+@media(max-width:480px){.top{display:block}.pill{margin-top:12px}.main{padding:14px}.stats{gap:8px}.card{padding:13px}.stat-value{font-size:22px}.footer{display:block}.footer span{display:block;margin-top:4px}}
+</style>
+</head>
+<body>
+<div class="layout">
+<aside class="side">
+  <div class="brand"><div class="logo">DC</div><span>Desktop Control</span></div>
+  <nav class="nav" aria-label="Основная навигация">
+    <button class="active" data-page="devices">▦ &nbsp; Устройства</button>
+    <button data-page="sessions">◉ &nbsp; Сеансы</button>
+    <button data-page="tools">⌘ &nbsp; Системные инструменты</button>
+    <button data-page="logs">≡ &nbsp; Журнал</button>
+  </nav>
+  <div class="side-note">Локальный прототип интерфейса.<br>Подключение к компьютерам пока не настроено.</div>
+</aside>
+<main class="main">
+  <header class="top">
+    <div><div class="eyebrow">Remote workspace / Preview</div><h1>Управление компьютерами</h1><p>Экран, приложения и системные инструменты — в одном месте.</p></div>
+    <span class="pill">⚠ Демо-режим · без реального доступа</span>
+  </header>
+  <div class="notice" id="notice">Демонстрационные данные. Кнопки не подключаются к устройству и не выполняют команды на компьютере.</div>
+  <section class="stats">
+    <div class="card"><div class="stat-label">Устройства</div><div class="stat-value">1</div><div class="stat-foot">добавлено в демо</div></div>
+    <div class="card"><div class="stat-label">В сети</div><div class="stat-value" style="color:var(--amber)">0</div><div class="stat-foot">реальных подключений</div></div>
+    <div class="card"><div class="stat-label">Активные сеансы</div><div class="stat-value">0</div><div class="stat-foot">пока не подключены</div></div>
+    <div class="card"><div class="stat-label">Безопасность</div><div class="stat-value" style="font-size:19px">Локально</div><div class="stat-foot">данные никуда не отправляются</div></div>
+  </section>
+  <section class="columns" id="page-devices">
+    <div class="card">
+      <div class="section-title"><h2>Мои устройства</h2><button id="addDevice">＋ Добавить</button></div>
+      <div class="device selected" id="demoDevice"><div class="device-icon">▣</div><div><div class="device-name">Windows PC · Demo</div><div class="device-meta">Windows 11 · пример устройства</div></div><div class="device-status">DEMO</div></div>
+      <div class="small" style="margin-top:13px">Следующий шаг: привязать настоящий Windows-агент.</div>
+    </div>
+    <div class="card">
+      <div class="section-title"><h2>Удалённый экран</h2><span class="small">Сеанс не запущен</span></div>
+      <div class="screen"><div class="screen-content"><div class="screen-icon">▣</div><div class="screen-label">Экран пока не подключён</div><div class="screen-sub">После настройки агента здесь появится изображение рабочего стола и управление мышью и клавиатурой.</div><div class="screen-actions"><button class="primary" id="viewBtn">Открыть просмотр</button><button id="controlBtn">Управлять</button></div></div></div>
+      <div class="tabs"><button class="active" data-tab="screen">Экран</button><button data-tab="terminal">Команды</button><button data-tab="system">Система</button><button data-tab="logs">Журнал действий</button></div>
+      <div id="tab-screen" class="small">Режим просмотра и режим управления будут иметь разные разрешения.</div>
+      <div id="tab-terminal" class="hide"><div class="terminal" id="terminalOutput">Desktop Control demo shell
+<span class="warn">Без соединения с реальным устройством.</span>
+Введите одну из безопасных демонстрационных команд: help, status, system-info</div><form class="command-row" id="commandForm"><input id="commandInput" placeholder="Например: system-info" autocomplete="off"><button class="primary" type="submit">Выполнить демо</button></form></div>
+      <div id="tab-system" class="hide"><div class="terminal">ОС: Windows 11 (демо)
+CPU: не получен
+RAM: не получена
+Сеть: не подключена
+Агент: не установлен</div></div>
+      <div id="tab-logs" class="hide"><div class="terminal" id="logOutput">[demo] Интерфейс открыт локально.
+[demo] Сетевых запросов не выполнялось.</div></div>
+    </div>
+  </section>
+  <section id="page-sessions" class="card hide"><h2>Сеансы</h2><p>Здесь появятся активные сеансы и возможность завершить каждый из них. Сейчас реальных сеансов нет.</p></section>
+  <section id="page-tools" class="card hide"><h2>Системные инструменты</h2><p>Будущие типизированные операции: сведения о системе, список процессов, открытие URL и чтение выбранных журналов. Произвольное удалённое выполнение команд по умолчанию отключено.</p></section>
+  <section id="page-logs" class="card hide"><h2>Журнал действий</h2><div class="terminal">[demo] Панель запущена.
+[demo] Удалённое управление отключено.
+[demo] Внешних запросов нет.</div></section>
+  <div class="footer"><span>Desktop Control · ранний прототип</span><span>Никаких ключей или паролей в браузере</span></div>
+</main>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+const $$ = s => document.querySelectorAll(s);
+function note(text){$('#notice').textContent=text;}
+$$('.nav button').forEach(b=>b.addEventListener('click',()=>{
+  $$('.nav button').forEach(x=>x.classList.toggle('active',x===b));
+  const page=b.dataset.page;
+  $('#page-devices').classList.toggle('hide',page!=='devices');
+  ['sessions','tools','logs'].forEach(p=>$('#page-'+p).classList.toggle('hide',p!==page));
+}));
+$$('[data-tab]').forEach(b=>b.addEventListener('click',()=>{
+  $$('[data-tab]').forEach(x=>x.classList.toggle('active',x===b));
+  ['screen','terminal','system','logs'].forEach(t=>$('#tab-'+t).classList.toggle('hide',t!==b.dataset.tab));
+}));
+$('#viewBtn').addEventListener('click',()=>note('Просмотр недоступен: агент и защищённый канал ещё не подключены.'));
+$('#controlBtn').addEventListener('click',()=>note('Управление заблокировано в демо. Реальный ввод потребует привязки устройства и явного разрешения.'));
+$('#addDevice').addEventListener('click',()=>note('Привязка появится после реализации Windows-агента и одноразового кода pairing.'));
+$('#demoDevice').addEventListener('click',()=>note('Выбрано демонстрационное устройство. Оно не является реальным подключением.'));
+$('#commandForm').addEventListener('submit',e=>{
+  e.preventDefault(); const value=$('#commandInput').value.trim(); if(!value)return;
+  const out=$('#terminalOutput'); let response;
+  if(value==='help') response='Демо-команды: help, status, system-info';
+  else if(value==='status') response='agent=not_installed\nconnection=offline\nmode=demo';
+  else if(value==='system-info') response='OS=Windows 11 (sample)\nRemote execution=disabled';
+  else response='Команда не поддерживается демо-прототипом. Никакая команда ОС не запускалась.';
+  out.textContent += '\n> '+value+'\n'+response; $('#commandInput').value='';
+});
+</script>
+</body>
+</html>
