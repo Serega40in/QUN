@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import os from "node:os";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile, statfs } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { LocalStorage, sha256 } from "./storage.js";
 import { createComputeWorker } from "./compute.js";
@@ -13,6 +13,10 @@ const HOST = process.env.QUN_NODE_HOST || "127.0.0.1";
 const PORT = Number(process.env.QUN_NODE_PORT || 8787);
 const DATA_DIR = path.resolve(process.env.QUN_NODE_DATA_DIR || "./.qun-node-data");
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
+// Owner-configured contribution limits. 0 / unset = no explicit cap.
+const MAX_DISK_MB = Math.max(0, Number(process.env.QUN_NODE_MAX_DISK_MB || 0));
+const MAX_DISK_BYTES = MAX_DISK_MB > 0 ? MAX_DISK_MB * 1024 * 1024 : Infinity;
+const COMPUTE_CPU_PERCENT = Math.min(100, Math.max(0, Number(process.env.QUN_NODE_COMPUTE_CPU_PERCENT || 50)));
 const PEERS = (process.env.QUN_NODE_PEERS || "").split(",").map(v => v.trim().replace(/\/$/, "")).filter(Boolean);
 const SHARED_TOKEN = process.env.QUN_NODE_SHARED_TOKEN || "";
 const REGISTRY_URL = process.env.QUN_NODE_REGISTRY_URL || "https://qdxjltqlnphvzafapncm.supabase.co/functions/v1/qun-node-registry";
@@ -44,8 +48,48 @@ for (const peer of PEERS) {
   }
 }
 
-const storage = new LocalStorage(DATA_DIR);
+const storage = new LocalStorage(DATA_DIR, { maxTotalBytes: MAX_DISK_BYTES });
 await storage.init();
+
+// Report what this machine is willing and able to contribute, with owner limits.
+async function capacitySnapshot() {
+  const cpus = os.cpus() || [];
+  let diskFreeBytes = null;
+  let diskTotalBytes = null;
+  try {
+    const fs = await statfs(DATA_DIR);
+    diskFreeBytes = fs.bsize * fs.bavail;
+    diskTotalBytes = fs.bsize * fs.blocks;
+  } catch {
+    // statfs is unavailable on some platforms/older runtimes; omit disk figures.
+  }
+  return {
+    checkedAt: new Date().toISOString(),
+    cpu: {
+      cores: cpus.length,
+      model: cpus[0]?.model?.trim() || "unknown",
+      loadAverage1m: os.loadavg()[0] ?? null,
+      computeCpuPercentLimit: COMPUTE_CPU_PERCENT
+    },
+    memory: {
+      totalBytes: os.totalmem(),
+      freeBytes: os.freemem()
+    },
+    disk: {
+      dataDir: DATA_DIR,
+      freeBytes: diskFreeBytes,
+      totalBytes: diskTotalBytes,
+      quotaBytes: Number.isFinite(MAX_DISK_BYTES) ? MAX_DISK_BYTES : null
+    },
+    storage: await storage.stats(),
+    compute: computeWorker.snapshot(),
+    limits: {
+      maxDiskMb: MAX_DISK_MB || null,
+      computeCpuPercent: COMPUTE_CPU_PERCENT,
+      note: "Лимиты задаёт владелец устройства через переменные окружения или панель. Нода работает в этих границах."
+    }
+  };
+}
 
 function tokenMatches(req) {
   const supplied = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
@@ -183,7 +227,7 @@ async function readJson(req) {
 const server = createServer(async (req, res) => {
   const url = new URL(req.url || "/", "http://127.0.0.1");
   try {
-    if (["/health", "/enroll", "/test-transfer", "/test-transfer/status", "/compute/status", "/compute/start", "/compute/stop"].includes(url.pathname) && req.method === "OPTIONS") {
+    if (["/health", "/capacity", "/enroll", "/test-transfer", "/test-transfer/status", "/compute/status", "/compute/start", "/compute/stop"].includes(url.pathname) && req.method === "OPTIONS") {
       const headers = dashboardCors(req);
       if (!headers["Access-Control-Allow-Origin"]) return send(res, 403, { error: "Origin not allowed" });
       res.writeHead(204, headers);
@@ -242,6 +286,10 @@ const server = createServer(async (req, res) => {
       return send(res, 201, { nodeId: registryState.nodeId, registeredAt: registryState.registeredAt, heartbeat: registryHeartbeatState }, cors);
     }
 
+    if (req.method === "GET" && url.pathname === "/capacity") {
+      return send(res, 200, await capacitySnapshot(), dashboardCors(req));
+    }
+
     if (req.method === "GET" && url.pathname === "/health") {
       const storageStats = await storage.stats();
       const manifests = await storage.listManifests();
@@ -262,6 +310,13 @@ const server = createServer(async (req, res) => {
         nodeId: process.env.QUN_NODE_ID || "local-dev-node",
         platform: os.platform(),
         storage: storageStats,
+        resources: {
+          cpuCores: (os.cpus() || []).length,
+          totalMemoryBytes: os.totalmem(),
+          freeMemoryBytes: os.freemem(),
+          computeCpuPercentLimit: COMPUTE_CPU_PERCENT,
+          storageQuotaBytes: Number.isFinite(MAX_DISK_BYTES) ? MAX_DISK_BYTES : null
+        },
         peerCount: PEERS.length,
         replicationEnabled: PEERS.length > 0 && SHARED_TOKEN.length >= 32,
         reconciliation: lastReconciliation,
