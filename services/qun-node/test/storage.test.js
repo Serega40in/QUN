@@ -52,3 +52,37 @@ test("enforces object size limit", async () => {
     await assert.rejects(() => storage.put("x".repeat(1025), "too_big"), /size limit/);
   });
 });
+
+test("enforces total storage quota and reports free space", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "qun-quota-test-"));
+  const storage = new LocalStorage(dir, { maxObjectBytes: 1024, maxTotalBytes: 20 });
+  await storage.init();
+  try {
+    await storage.put("0123456789", "ten_a"); // 10 bytes
+    await storage.put("0123456789", "ten_b"); // 20 bytes total, at quota
+    await assert.rejects(() => storage.put("1", "overflow"), /quota exceeded/);
+    const stats = await storage.stats();
+    assert.equal(stats.storedBytes, 20);
+    assert.equal(stats.quotaBytes, 20);
+    assert.equal(stats.freeQuotaBytes, 0);
+    assert.equal(stats.quotaUsedPercent, 100);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("rebuilds the usage counter from disk on restart", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "qun-quota-restart-"));
+  try {
+    const first = new LocalStorage(dir, { maxTotalBytes: 100 });
+    await first.init();
+    await first.put("0123456789", "persisted"); // 10 bytes
+    // A fresh instance (simulating a restart) must see the existing usage.
+    const second = new LocalStorage(dir, { maxTotalBytes: 15 });
+    await second.init();
+    assert.equal(second.usedBytes, 10);
+    await assert.rejects(() => second.put("0123456789", "second"), /quota exceeded/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

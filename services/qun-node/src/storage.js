@@ -10,16 +10,29 @@ export function sha256(data) {
 }
 
 export class LocalStorage {
-  constructor(rootDir, { maxObjectBytes = MAX_OBJECT_BYTES } = {}) {
+  constructor(rootDir, { maxObjectBytes = MAX_OBJECT_BYTES, maxTotalBytes = Infinity } = {}) {
     this.rootDir = path.resolve(rootDir);
     this.objectsDir = path.join(this.rootDir, "objects");
     this.manifestsDir = path.join(this.rootDir, "manifests");
     this.maxObjectBytes = maxObjectBytes;
+    // Total on-disk quota the owner has allowed this node to contribute.
+    this.maxTotalBytes = maxTotalBytes > 0 ? maxTotalBytes : Infinity;
+    this.usedBytes = 0;
   }
 
   async init() {
     await mkdir(this.objectsDir, { recursive: true });
     await mkdir(this.manifestsDir, { recursive: true });
+    // Rebuild the live usage counter from whatever already exists on disk.
+    this.usedBytes = 0;
+    for (const name of await readdir(this.objectsDir)) {
+      try {
+        const info = await stat(path.join(this.objectsDir, name));
+        if (info.isFile()) this.usedBytes += info.size;
+      } catch {
+        // Ignore entries that vanish between listing and stat.
+      }
+    }
   }
 
   validateId(id) {
@@ -43,6 +56,9 @@ export class LocalStorage {
     const buffer = Buffer.isBuffer(data) ? data : Buffer.from(String(data), "utf8");
     if (buffer.length > this.maxObjectBytes) {
       throw Object.assign(new Error("Object exceeds configured size limit"), { statusCode: 413 });
+    }
+    if (this.usedBytes + buffer.length > this.maxTotalBytes) {
+      throw Object.assign(new Error("Storage quota exceeded for this node"), { statusCode: 507 });
     }
 
     const digest = sha256(buffer);
@@ -70,6 +86,7 @@ export class LocalStorage {
       throw error;
     }
 
+    this.usedBytes += buffer.length;
     return manifest;
   }
 
@@ -123,6 +140,14 @@ export class LocalStorage {
         bytes += info.size;
       }
     }
-    return { objectCount, storedBytes: bytes, maxObjectBytes: this.maxObjectBytes };
+    const quotaBytes = Number.isFinite(this.maxTotalBytes) ? this.maxTotalBytes : null;
+    return {
+      objectCount,
+      storedBytes: bytes,
+      maxObjectBytes: this.maxObjectBytes,
+      quotaBytes,
+      freeQuotaBytes: quotaBytes === null ? null : Math.max(0, quotaBytes - bytes),
+      quotaUsedPercent: quotaBytes ? Math.min(100, Math.round((bytes / quotaBytes) * 100)) : null
+    };
   }
 }
