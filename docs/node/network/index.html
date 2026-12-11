@@ -170,7 +170,7 @@ function render(data, live) {
 
   document.getElementById("nodes").innerHTML = data.nodes.map((d) =>
     `<tr>
-      <td><span class="dot ${esc(d.status)}"></span>${esc(d.nodeId)}</td>
+      <td><span class="dot ${esc(d.status)}"></span>${esc(d.name || d.nodeId)}</td>
       <td class="num">${d.cpuCores}</td>
       <td class="num">${(d.cpuCores * (d.cpuPercentShared||0) / 100).toFixed(1)} ядер</td>
       <td class="num">${fmtBytes(d.ramBytes)}</td>
@@ -182,8 +182,14 @@ function render(data, live) {
 
 async function loadLive() {
   try {
-    const res = await fetch(`${REGISTRY}?action=network`, {
-      headers: { apikey: REGISTRY_KEY, Authorization: "Bearer " + REGISTRY_KEY },
+    const res = await fetch(REGISTRY, {
+      method: "POST",
+      headers: {
+        apikey: REGISTRY_KEY,
+        Authorization: "Bearer " + REGISTRY_KEY,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ action: "network" }),
     });
     if (!res.ok) return null;
     const data = await res.json();
