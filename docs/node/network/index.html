@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>QUN — мощность сети</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%235b8def'/%3E%3Ctext x='16' y='22' font-size='16' text-anchor='middle' fill='white' font-family='sans-serif'%3EQ%3C/text%3E%3C/svg%3E" />
+<style>
+  :root{
+    --bg:#0e1116; --panel:#161b22; --panel2:#1c2330; --line:#262d3a;
+    --txt:#e6edf3; --muted:#8b949e; --accent:#5b8def; --good:#3fb950; --warn:#d29922; --bad:#f85149;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  a{color:var(--accent);text-decoration:none}
+  .wrap{max-width:980px;margin:0 auto;padding:24px 16px 64px}
+  header{display:flex;align-items:center;gap:12px;margin-bottom:4px}
+  header .logo{width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,#5b8def,#3fb950);display:grid;place-items:center;font-weight:700}
+  h1{font-size:22px;margin:0}
+  .sub{color:var(--muted);margin:2px 0 20px}
+  .badge{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+  .badge.live{color:var(--good);border-color:#1f3d26}
+  .badge.demo{color:var(--warn);border-color:#3d3417}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:18px 0}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+  .card .k{color:var(--muted);font-size:12.5px;text-transform:uppercase;letter-spacing:.04em}
+  .card .v{font-size:26px;font-weight:700;margin-top:6px;font-variant-numeric:tabular-nums}
+  .card .u{color:var(--muted);font-size:13px;font-weight:500;margin-left:4px}
+  .section{margin-top:28px}
+  .section h2{font-size:16px;margin:0 0 12px}
+  table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+  th{color:var(--muted);font-weight:600;font-size:12.5px;text-transform:uppercase;letter-spacing:.03em;background:var(--panel2)}
+  tr:last-child td{border-bottom:none}
+  td.num,th.num{text-align:right}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;vertical-align:middle}
+  .dot.online{background:var(--good)} .dot.stale{background:var(--warn)} .dot.offline{background:var(--bad)}
+  .bar{height:6px;border-radius:4px;background:var(--panel2);overflow:hidden;margin-top:4px}
+  .bar > span{display:block;height:100%;background:linear-gradient(90deg,#5b8def,#3fb950)}
+  .foot{color:var(--muted);font-size:13px;margin-top:26px;border-top:1px solid var(--line);padding-top:16px}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--muted)}
+  .note{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px 14px;color:var(--muted);font-size:13.5px}
+  .refresh{float:right;color:var(--muted);font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">Q</div>
+    <div>
+      <h1>Мощность сети QUN</h1>
+      <div class="sub">Децентрализованная вычислительная сеть · живой мониторинг</div>
+    </div>
+  </header>
+
+  <div>
+    <span id="source" class="badge demo">демо-данные</span>
+    <span class="refresh" id="updated">—</span>
+  </div>
+
+  <div class="grid" id="stats"></div>
+
+  <div class="section">
+    <h2>Начисления QUN (proof-of-contribution)</h2>
+    <table>
+      <thead><tr>
+        <th>Узел</th><th>Адрес</th><th class="num">Вклад</th><th class="num">Баланс, QUN</th>
+      </tr></thead>
+      <tbody id="rewards"></tbody>
+    </table>
+    <div id="emission" class="sub" style="margin-top:10px"></div>
+  </div>
+
+  <div class="section">
+    <h2>Узлы сети</h2>
+    <table>
+      <thead><tr>
+        <th>Узел</th><th class="num">CPU</th><th class="num">Отдано CPU</th>
+        <th class="num">RAM</th><th class="num">Хранилище</th><th>Статус</th>
+      </tr></thead>
+      <tbody id="nodes"></tbody>
+    </table>
+  </div>
+
+  <div class="section">
+    <div class="note" id="disclaimer">
+      <b>Testnet.</b> Тестовые QUN не имеют денежной стоимости. Отчёты узлов пока
+      принимаются на доверии; криптодоказательства хранения и вычислений — следующий этап
+      до mainnet. Выплаты и перенос начислений в кошелёк — только после аудита.
+    </div>
+  </div>
+
+  <div class="foot">
+    Панель владельца: <a href="../my/">мои устройства →</a> ·
+    Поставить узел: <a href="../">QUN Node →</a> ·
+    <span class="mono" id="src-note"></span>
+  </div>
+</div>
+
+<script type="module">
+// Контракт живого фида координатора (реестра узлов). Пока эндпоинт не развёрнут,
+// страница рендерит демо-снимок и честно помечает его как «демо-данные».
+const REGISTRY = "https://qdxjltqlnphvzafapncm.supabase.co/functions/v1/qun-node-registry";
+const REGISTRY_KEY = "sb_publishable_aCUwbGYj_kUU8nVUu1kWmQ_-d-8fp8L";
+const QUN_DECIMALS = 8;
+
+const DEMO = {
+  network: {
+    nodesOnline: 3, nodesTotal: 4,
+    totalCpuCores: 28, totalCpuSharedCores: 16.2,
+    totalRamBytes: 44 * 1024**3, totalStorageBytes: 620 * 1024**3,
+    networkScore: 7.84, updatedAt: null,
+  },
+  rewards: {
+    epoch: 24, totalMintedUnits: 120000000000, maxSupplyUnits: 2100000000000000, decimals: QUN_DECIMALS,
+    leaderboard: [
+      { nodeId: "cloud-vps", address: "33".repeat(32), balanceUnits: 93055310000, sharePct: 77.5, scorePct: 77.5 },
+      { nodeId: "home-pc",   address: "11".repeat(32), balanceUnits: 20964460000, sharePct: 17.5, scorePct: 17.5 },
+      { nodeId: "laptop",    address: "22".repeat(32), balanceUnits: 5980230000,  sharePct: 5.0,  scorePct: 5.0 },
+    ],
+  },
+  nodes: [
+    { nodeId: "cloud-vps", status: "online",  cpuCores: 16, cpuPercentShared: 90, ramBytes: 32*1024**3, storageBytes: 500*1024**3 },
+    { nodeId: "home-pc",   status: "online",  cpuCores: 8,  cpuPercentShared: 60, ramBytes: 16*1024**3, storageBytes: 100*1024**3 },
+    { nodeId: "laptop",    status: "stale",   cpuCores: 4,  cpuPercentShared: 30, ramBytes: 8*1024**3,  storageBytes: 20*1024**3 },
+    { nodeId: "old-tower", status: "offline", cpuCores: 2,  cpuPercentShared: 0,  ramBytes: 4*1024**3,  storageBytes: 0 },
+  ],
+};
+
+const fmtBytes = (b) => {
+  if (!b) return "0";
+  const u = ["Б","КБ","МБ","ГБ","ТБ","ПБ"]; let i = 0; let v = b;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return `${v.toFixed(v >= 100 || i < 2 ? 0 : 1)} ${u[i]}`;
+};
+const fmtQun = (units) => (Number(units) / 10**QUN_DECIMALS).toLocaleString("ru-RU", { maximumFractionDigits: 4 });
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;" }[c]));
+const shortAddr = (a) => a ? a.slice(0, 6) + "…" + a.slice(-4) : "—";
+
+function render(data, live) {
+  const n = data.network, r = data.rewards;
+  document.getElementById("source").className = "badge " + (live ? "live" : "demo");
+  document.getElementById("source").textContent = live ? "живые данные" : "демо-данные";
+  document.getElementById("updated").textContent = n.updatedAt ? "обновлено: " + new Date(n.updatedAt).toLocaleString("ru-RU") : "";
+  document.getElementById("src-note").textContent = live ? "источник: координатор сети" : "эндпоинт мониторинга ещё не развёрнут — показан пример";
+
+  const stats = [
+    { k: "Узлов онлайн", v: n.nodesOnline, u: "/ " + n.nodesTotal },
+    { k: "Ядер CPU всего", v: n.totalCpuCores, u: "" },
+    { k: "Отдано CPU", v: (n.totalCpuSharedCores ?? 0).toFixed(1), u: "ядер" },
+    { k: "Оперативная память", v: fmtBytes(n.totalRamBytes), u: "" },
+    { k: "Хранилище сети", v: fmtBytes(n.totalStorageBytes), u: "" },
+    { k: "Мощность сети", v: (n.networkScore ?? 0).toFixed(2), u: "ед." },
+  ];
+  document.getElementById("stats").innerHTML = stats.map((s) =>
+    `<div class="card"><div class="k">${esc(s.k)}</div><div class="v">${esc(s.v)}<span class="u">${esc(s.u)}</span></div></div>`
+  ).join("");
+
+  const maxShare = Math.max(1, ...r.leaderboard.map((x) => x.sharePct || 0));
+  document.getElementById("rewards").innerHTML = r.leaderboard.map((x) =>
+    `<tr>
+      <td>${esc(x.nodeId)}</td>
+      <td class="mono">${esc(shortAddr(x.address))}</td>
+      <td class="num">${(x.scorePct ?? x.sharePct ?? 0).toFixed(1)}%<div class="bar"><span style="width:${((x.sharePct||0)/maxShare*100).toFixed(1)}%"></span></div></td>
+      <td class="num">${fmtQun(x.balanceUnits)}</td>
+    </tr>`
+  ).join("");
+  document.getElementById("emission").textContent =
+    `Эпох: ${r.epoch} · выпущено ${fmtQun(r.totalMintedUnits)} из ${fmtQun(r.maxSupplyUnits)} QUN`;
+
+  document.getElementById("nodes").innerHTML = data.nodes.map((d) =>
+    `<tr>
+      <td><span class="dot ${esc(d.status)}"></span>${esc(d.nodeId)}</td>
+      <td class="num">${d.cpuCores}</td>
+      <td class="num">${(d.cpuCores * (d.cpuPercentShared||0) / 100).toFixed(1)} ядер</td>
+      <td class="num">${fmtBytes(d.ramBytes)}</td>
+      <td class="num">${fmtBytes(d.storageBytes)}</td>
+      <td>${d.status === "online" ? "онлайн" : d.status === "stale" ? "давно не выходил" : "офлайн"}</td>
+    </tr>`
+  ).join("");
+}
+
+async function loadLive() {
+  try {
+    const res = await fetch(`${REGISTRY}?action=network`, {
+      headers: { apikey: REGISTRY_KEY, Authorization: "Bearer " + REGISTRY_KEY },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data || !data.network || !data.rewards || !Array.isArray(data.nodes)) return null;
+    return data;
+  } catch { return null; }
+}
+
+render(DEMO, false);
+loadLive().then((live) => { if (live) render(live, true); });
+setInterval(() => loadLive().then((live) => { if (live) render(live, true); }), 30000);
+</script>
+</body>
+</html>
