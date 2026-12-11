@@ -1,12 +1,13 @@
 {
   "name": "qun-node-desktop",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "private": true,
   "description": "QUN Node desktop shell and local agent",
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
-    "dist:win": "electron-builder --win nsis portable"
+    "icons": "node assets/make-icons.cjs",
+    "dist:win": "node assets/make-icons.cjs && electron-builder --win nsis portable"
   },
   "devDependencies": {
     "electron": "^38.2.0",
@@ -22,7 +23,10 @@
     "files": [
       "main.cjs",
       "preload.cjs",
-      "package.json"
+      "package.json",
+      "assets/make-icons.cjs",
+      "assets/tray.png",
+      "assets/icon.png"
     ],
     "extraResources": [
       {
