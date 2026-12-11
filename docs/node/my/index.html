@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="ru" data-qun-theme="work">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#08121f">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://qdxjltqlnphvzafapncm.supabase.co; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>QUN Node · Мои устройства</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;background:#08121f;color:#edf7ff}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 10% 0,#15384b 0,transparent 42%),#08121f;min-height:100vh}
+main{max-width:860px;margin:auto;padding:28px 20px 72px}
+a{color:#65e4c1}
+.brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:inherit}
+.logo{display:grid;place-items:center;width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,#65e4c1,#4a8fc7);color:#061923;font-size:22px;font-weight:900}
+.muted{color:#93aabe;font-size:13px}
+h1{font-size:clamp(26px,4vw,40px);letter-spacing:-.04em;line-height:1.08;margin:30px 0 8px}
+.lead{max-width:640px;line-height:1.7;color:#a8bdce}
+.card{background:linear-gradient(145deg,#102438,#0b1a29);border:1px solid #1d394e;border-radius:18px;padding:22px;margin-top:18px}
+label{display:block;font-size:13px;color:#91aabe;margin:12px 0 6px}
+input{width:100%;border:1px solid #28465b;border-radius:11px;background:#091a28;color:#edf7ff;padding:13px 14px;font-size:15px}
+input:focus{outline:none;border-color:#65e4c1}
+.btn{display:inline-flex;align-items:center;gap:8px;justify-content:center;border:1px solid #2a4c61;border-radius:12px;padding:13px 18px;background:#102b3d;color:#eef9ff;font-weight:700;cursor:pointer;font-size:15px;text-decoration:none}
+.btn:hover{border-color:#3d6a85}
+.btn:disabled{opacity:.55;cursor:default}
+.primary{background:#65e4c1;color:#061923;border-color:#65e4c1}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.spread{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.err{color:#fda4af;line-height:1.5;margin-top:12px;min-height:1px;overflow-wrap:anywhere}
+.ok{color:#6ee7b7}
+.dot{width:10px;height:10px;border-radius:50%;background:#64748b;flex:none}
+.dot.online{background:#4adeb1;box-shadow:0 0 10px #4adeb1aa}
+.dot.stale{background:#fbbf24}
+.dot.offline{background:#64748b}
+.node{display:flex;align-items:center;gap:14px;padding:16px 0;border-bottom:1px solid #1b3447}
+.node:last-child{border-bottom:0}
+.node .meta{min-width:0;flex:1}
+.node .name{font-weight:700;overflow-wrap:anywhere}
+.badge{font-size:11px;border:1px solid #28465b;border-radius:999px;padding:4px 10px;color:#a8bdce;white-space:nowrap}
+.code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:18px;letter-spacing:1px;background:#061521;border:1px dashed #2a4c61;border-radius:12px;padding:14px;overflow-wrap:anywhere;margin-top:10px}
+.note{border:1px solid #4d482f;background:#211f18;color:#dfd4ad;border-radius:14px;padding:14px;line-height:1.6;font-size:13px;margin-top:16px}
+.hide{display:none}
+.small{font-size:12px;color:#7892a7;margin-top:26px;line-height:1.7}
+.count{font-size:13px;color:#93aabe}
+</style>
+</head>
+<body>
+<main>
+  <header class="spread">
+    <a class="brand" href="../"><span class="logo">Q</span><span><b>QUN Node</b><span class="muted" style="display:block">Мои устройства</span></span></a>
+    <button class="btn hide" id="logout">Выйти</button>
+  </header>
+
+  <!-- Экран входа -->
+  <section id="loginView">
+    <h1>Вход для владельца</h1>
+    <p class="lead">Войдите аккаунтом QUN, чтобы увидеть все свои устройства с установленной QUN Node, их состояние и создать код подключения для нового компьютера.</p>
+    <div class="card" style="max-width:460px">
+      <form id="loginForm" autocomplete="on">
+        <label for="login">QUN ID (логин)</label>
+        <input id="login" name="login" type="text" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="например, serega40in">
+        <label for="password">Пароль</label>
+        <input id="password" name="password" type="password" required autocomplete="current-password" placeholder="••••••••">
+        <div class="row" style="margin-top:16px">
+          <button class="btn primary" id="loginBtn" type="submit">Войти</button>
+          <span class="muted">Вход через QUN ID по HTTPS.</span>
+        </div>
+        <div class="err" id="loginErr"></div>
+      </form>
+    </div>
+    <p class="small">Вход по QUN ID — тем же логином и паролем, что и в мессенджере QUN. Этим же аккаунтом создаются коды подключения узлов.</p>
+  </section>
+
+  <!-- Панель устройств -->
+  <section id="dashView" class="hide">
+    <div class="spread" style="margin:24px 0 4px">
+      <h1 style="margin:0">Мои устройства</h1>
+      <span class="count" id="onlineCount"></span>
+    </div>
+    <p class="muted" id="signedAs"></p>
+
+    <div class="card">
+      <div class="spread">
+        <div><b>Устройства с QUN Node</b><div class="muted">Онлайн — heartbeat за последние 90 секунд.</div></div>
+        <button class="btn" id="refresh">Обновить</button>
+      </div>
+      <div id="nodes" style="margin-top:8px"><p class="muted">Загрузка…</p></div>
+      <div class="err" id="nodesErr"></div>
+    </div>
+
+    <div class="card">
+      <div class="spread">
+        <div><b>Подключить новый компьютер</b><div class="muted">Создайте одноразовый код и введите его в QUN Node на новом устройстве.</div></div>
+        <button class="btn primary" id="makeCode">Создать код подключения</button>
+      </div>
+      <div class="code hide" id="codeBox"></div>
+      <div class="muted hide" id="codeMeta" style="margin-top:8px"></div>
+      <div class="err" id="codeErr"></div>
+    </div>
+
+    <div class="note">Код подключения действует 15 минут и работает один раз. Не передавайте его посторонним — он привязывает новый узел к вашему аккаунту. Файлы пользователя между устройствами не передаются; на сервер уходят только имя, тип устройства и heartbeat.</div>
+  </section>
+
+  <p class="small">QUN Node — распределённое хранилище и вычисления. Прототип тестовой сети; вознаграждения QUN ещё не начисляются. Исходный код: <a href="https://github.com/Serega40in/QUN/tree/main/services/qun-node">services/qun-node</a>.</p>
+</main>
+
+<script>
+(function(){
+  "use strict";
+  var SUPABASE_URL = "https://qdxjltqlnphvzafapncm.supabase.co";
+  var ANON_KEY = "sb_publishable_aCUwbGYj_kUU8nVUu1kWmQ_-d-8fp8L";
+  var REGISTRY = SUPABASE_URL + "/functions/v1/qun-node-registry";
+  var AUTH_ENDPOINT = SUPABASE_URL + "/functions/v1/qun-auth";
+  var token = sessionStorage.getItem("qun_owner_token") || null;
+  var who = sessionStorage.getItem("qun_owner_name") || null;
+  var timer = null;
+  function $(id){ return document.getElementById(id); }
+  function cleanLogin(v){ return String(v||"").trim().replace(/^@/,"").toLowerCase(); }
+
+  function platformLabel(p){
+    if(!p) return "устройство";
+    p = String(p).toLowerCase();
+    if(p.indexOf("win")>-1) return "Windows";
+    if(p==="darwin"||p.indexOf("mac")>-1) return "macOS";
+    if(p.indexOf("linux")>-1) return "Linux";
+    if(p.indexOf("android")>-1) return "Android";
+    return p;
+  }
+  function ago(iso){
+    if(!iso) return "никогда";
+    var s = Math.max(0, Math.floor((Date.now() - Date.parse(iso))/1000));
+    if(s<60) return s+" сек назад";
+    if(s<3600) return Math.floor(s/60)+" мин назад";
+    if(s<86400) return Math.floor(s/3600)+" ч назад";
+    return Math.floor(s/86400)+" дн назад";
+  }
+  function statusWord(s){ return s==="online"?"онлайн":s==="stale"?"нет связи":"офлайн"; }
+
+  async function registry(action, extra){
+    var res = await fetch(REGISTRY, {
+      method:"POST",
+      headers:{ "Content-Type":"application/json", "apikey":ANON_KEY, "Authorization":"Bearer "+token },
+      body: JSON.stringify(Object.assign({ action: action }, extra||{}))
+    });
+    var data = await res.json().catch(function(){ return {}; });
+    if(!res.ok) throw new Error(data.error || ("HTTP "+res.status));
+    return data;
+  }
+
+  function showDash(){
+    $("loginView").classList.add("hide");
+    $("dashView").classList.remove("hide");
+    $("logout").classList.remove("hide");
+    $("signedAs").textContent = who ? ("Вход выполнен: "+who) : "";
+    loadNodes();
+    if(timer) clearInterval(timer);
+    timer = setInterval(loadNodes, 20000);
+  }
+  function showLogin(){
+    if(timer){ clearInterval(timer); timer=null; }
+    $("dashView").classList.add("hide");
+    $("logout").classList.add("hide");
+    $("loginView").classList.remove("hide");
+  }
+
+  async function login(e){
+    e.preventDefault();
+    $("loginErr").textContent = "";
+    var btn = $("loginBtn"); btn.disabled = true; btn.textContent = "Вхожу…";
+    try{
+      var id = cleanLogin($("login").value);
+      if(!id || !$("password").value){ throw new Error("Введите QUN ID и пароль."); }
+      var res = await fetch(AUTH_ENDPOINT, {
+        method:"POST",
+        headers:{ "Content-Type":"application/json", "apikey":ANON_KEY, "Authorization":"Bearer "+ANON_KEY },
+        body: JSON.stringify({ action:"login", login:id, password: $("password").value })
+      });
+      var data = await res.json().catch(function(){ return {}; });
+      if(!res.ok || !data.session || !data.session.access_token){
+        throw new Error(data.error || "Неверный QUN ID или пароль");
+      }
+      token = data.session.access_token;
+      who = (data.user && (data.user.display_name || data.user.username)) || id;
+      sessionStorage.setItem("qun_owner_token", token);
+      sessionStorage.setItem("qun_owner_name", who);
+      $("password").value = "";
+      showDash();
+    }catch(err){
+      $("loginErr").textContent = err.message;
+    }finally{
+      btn.disabled = false; btn.textContent = "Войти";
+    }
+  }
+
+  async function loadNodes(){
+    $("nodesErr").textContent = "";
+    try{
+      var data = await registry("my_nodes");
+      var nodes = data.nodes || [];
+      $("onlineCount").textContent = nodes.length ? ("онлайн "+(data.online||0)+" из "+nodes.length) : "";
+      if(!nodes.length){
+        $("nodes").innerHTML = '<p class="muted">Пока нет ни одного устройства. Создайте код подключения ниже и введите его в QUN Node на компьютере.</p>';
+        return;
+      }
+      var html = nodes.map(function(n){
+        var st = n.status || "offline";
+        return '<div class="node"><span class="dot '+st+'"></span>'+
+          '<div class="meta"><div class="name">'+escapeHtml(n.name||n.nodeId)+'</div>'+
+          '<div class="muted">'+platformLabel(n.platform)+' · '+statusWord(st)+' · heartbeat '+ago(n.lastSeenAt)+'</div></div>'+
+          '<span class="badge">'+escapeHtml((n.nodeId||"").slice(0,8))+'</span></div>';
+      }).join("");
+      $("nodes").innerHTML = html;
+    }catch(err){
+      if(/401|Sign-in|Unauthorized/i.test(err.message)){ logout(); return; }
+      $("nodesErr").textContent = "Не удалось получить список: "+err.message;
+    }
+  }
+
+  async function makeCode(){
+    $("codeErr").textContent = "";
+    var btn = $("makeCode"); btn.disabled = true; btn.textContent = "Создаю…";
+    try{
+      var data = await registry("create_enrollment");
+      $("codeBox").textContent = data.enrollmentCode;
+      $("codeBox").classList.remove("hide");
+      var mins = data.ttlSeconds ? Math.round(data.ttlSeconds/60) : 15;
+      $("codeMeta").textContent = "Действует "+mins+" мин, один раз. Введите его в QUN Node → «Зарегистрировать этот компьютер».";
+      $("codeMeta").classList.remove("hide");
+    }catch(err){
+      if(/401|Войдите|Unauthorized/i.test(err.message)){ logout(); return; }
+      $("codeErr").textContent = "Не удалось создать код: "+err.message;
+    }finally{
+      btn.disabled = false; btn.textContent = "Создать код подключения";
+    }
+  }
+
+  function logout(){
+    token = null; who = null;
+    sessionStorage.removeItem("qun_owner_token");
+    sessionStorage.removeItem("qun_owner_name");
+    $("codeBox").classList.add("hide");
+    $("codeMeta").classList.add("hide");
+    showLogin();
+  }
+
+  function escapeHtml(s){
+    return String(s).replace(/[&<>\"']/g, function(c){
+      return ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"})[c];
+    });
+  }
+
+  $("loginForm").addEventListener("submit", login);
+  $("logout").addEventListener("click", logout);
+  $("refresh").addEventListener("click", loadNodes);
+  $("makeCode").addEventListener("click", makeCode);
+
+  if(token){ showDash(); } else { showLogin(); }
+})();
+</script>
+</body>
+</html>
