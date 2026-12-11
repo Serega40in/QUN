@@ -1,0 +1,13 @@
+{
+  "name": "qun-rewards",
+  "version": "0.1.0",
+  "description": "QUN proof-of-contribution reward engine (testnet) — узлы зарабатывают QUN за аптайм, CPU, хранилище и выполненные задания.",
+  "type": "module",
+  "main": "rewards.js",
+  "scripts": {
+    "test": "node --test",
+    "demo": "node simulate.js"
+  },
+  "license": "SEE LICENSE IN ../../LICENSE",
+  "private": true
+}
