@@ -8,6 +8,13 @@ on:
       - "settings.gradle.kts"
       - "build.gradle.kts"
       - ".github/workflows/build-qun-node-android.yml"
+  pull_request:
+    branches: [ main ]
+    paths:
+      - "node-android/**"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - ".github/workflows/build-qun-node-android.yml"
   workflow_dispatch:
 
 permissions:
