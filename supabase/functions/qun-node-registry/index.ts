@@ -216,63 +216,30 @@ Deno.serve(async (req: Request) => {
         .select("node_id,token_hash,revoked_at").eq("node_id", nodeId).maybeSingle();
       if (readError || !node || node.revoked_at || node.token_hash !== tokenHash) return json({ error: "Unauthorized node" }, 401);
       const now = new Date().toISOString();
-      // Необязательная ёмкость узла: сколько он РЕАЛЬНО отдаёт сети. Храним для
-      // мониторинга мощности и взвешивания наград. Значения клампуем.
-      const update: Record<string, unknown> = { last_seen_at: now };
-      const cap = (body.capacity && typeof body.capacity === "object") ? body.capacity as Record<string, unknown> : null;
-      if (cap) {
-        const num = (v: unknown) => (typeof v === "number" && isFinite(v) && v >= 0) ? Math.floor(v) : null;
-        const cpuCores = num(cap.cpuCores); if (cpuCores !== null) update.cpu_cores = Math.min(cpuCores, 100000);
-        const cpuPct = num(cap.cpuPercentShared); if (cpuPct !== null) update.cpu_percent_shared = Math.min(cpuPct, 100);
-        const ram = num(cap.ramBytes); if (ram !== null) update.ram_bytes = ram;
-        const storage = num(cap.storageBytes); if (storage !== null) update.storage_bytes = storage;
-        const compute = num(cap.computeCompleted); if (compute !== null) update.compute_completed = compute;
-      }
-      const { error } = await db.from("qun_nodes").update(update).eq("node_id", nodeId);
+      // Only update columns that exist in the current production schema.
+      // Capacity metrics are intentionally not persisted until a reviewed schema migration is applied.
+      const { error } = await db.from("qun_nodes").update({ last_seen_at: now }).eq("node_id", nodeId);
       if (error) return json({ error: "Heartbeat could not be stored" }, 500);
       return json({ ok: true, nodeId, serverTime: now, heartbeatIntervalSeconds: 30 });
     }
     if (action === "network") {
-      // Публичный агрегат мощности сети + таблица начислений QUN.
-      await settleRewards(Date.now()).catch(() => {}); // начисление — best-effort
+      // Public legacy network action is aggregate-only and read-only.
+      // Do not settle/mint rewards as a side effect of a status request.
       const now = Date.now();
-      const { data: nodeRows, error } = await db.from("qun_nodes")
-        .select("node_id,node_name,last_seen_at,cpu_cores,cpu_percent_shared,ram_bytes,storage_bytes,revoked_at")
-        .is("revoked_at", null).order("registered_at", { ascending: false }).limit(500);
-      if (error) return json({ error: "Network status unavailable" }, 500);
-      const nodes = (nodeRows || []).map(n => ({
-        nodeId: n.node_id, name: n.node_name, status: nodeStatus(n.last_seen_at as string | null, now),
-        cpuCores: Number(n.cpu_cores) || 0, cpuPercentShared: Number(n.cpu_percent_shared) || 0,
-        ramBytes: Number(n.ram_bytes) || 0, storageBytes: Number(n.storage_bytes) || 0, lastSeen: n.last_seen_at,
-      }));
-      const online = nodes.filter(n => n.status === "online");
-      const network = {
-        nodesOnline: online.length, nodesTotal: nodes.length,
-        totalCpuCores: online.reduce((s, n) => s + n.cpuCores, 0),
-        totalCpuSharedCores: online.reduce((s, n) => s + n.cpuCores * (n.cpuPercentShared / 100), 0),
-        totalRamBytes: online.reduce((s, n) => s + n.ramBytes, 0),
-        totalStorageBytes: online.reduce((s, n) => s + n.storageBytes, 0),
-        networkScore: online.reduce((s, n) => s + W.uptime + W.cpu * n.cpuCores * (n.cpuPercentShared / 100) + W.storage * (n.storageBytes / (1024 ** 3)), 0),
-        updatedAt: new Date(now).toISOString(),
-      };
-      const { data: st } = await db.from("qun_reward_state").select("last_epoch,total_minted").eq("id", 1).maybeSingle();
-      const { data: rewardRows } = await db.from("qun_node_rewards")
-        .select("node_id,balance_units").order("balance_units", { ascending: false }).limit(20);
-      const nameById = new Map(nodes.map(n => [n.nodeId, n.name]));
-      const balances = (rewardRows || []).map((r: Record<string, unknown>) => ({
-        nodeId: (nameById.get(r.node_id as string) || String(r.node_id).slice(0, 8)) as string,
-        address: r.node_id as string, balanceUnits: Number(r.balance_units) || 0,
-      }));
-      const totalBal = balances.reduce((s, b) => s + b.balanceUnits, 0) || 1;
-      const leaderboard = balances.map(b => ({ ...b, sharePct: b.balanceUnits / totalBal * 100, scorePct: b.balanceUnits / totalBal * 100 }));
+      const { data, error } = await db.from("qun_nodes")
+        .select("node_id,last_seen_at,revoked_at").is("revoked_at", null).limit(5000);
+      if (error || !data) return json({ error: "Network status unavailable" }, 500);
+      const statuses = data.map(n => nodeStatus(n.last_seen_at as string | null, now));
       return json({
-        network,
-        rewards: {
-          epoch: st ? Number(st.last_epoch) + 1 : 0,
-          totalMintedUnits: st ? Number(st.total_minted) : 0,
-          maxSupplyUnits: MAX_SUPPLY_UNITS, decimals: QUN_DECIMALS, leaderboard,
+        network: {
+          nodesTotal: statuses.length,
+          nodesOnline: statuses.filter(s => s === "online").length,
+          nodesStale: statuses.filter(s => s === "stale").length,
+          nodesOffline: statuses.filter(s => s === "offline").length,
+          updatedAt: new Date(now).toISOString()
         },
-        nodes,
+        rewards: { enabled: false, note: "Rewards are disabled pending review." },
+        nodes: []
       });
     }
     if (action === "status") {
