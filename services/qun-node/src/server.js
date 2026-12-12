@@ -32,6 +32,19 @@ function isLoopbackHost(hostname) {
   return host === "localhost" || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host);
 }
 
+// Приватный адрес локальной сети (RFC1918 + link-local + .local). Только такие
+// пиры допускаются по HTTP без TLS, и только при явном QUN_NODE_ALLOW_LAN_HTTP=1:
+// доверенная домашняя/офисная сеть, секреты не уходят в интернет.
+function isPrivateLanHost(hostname) {
+  const host = hostname.replace(/^\[/, "").replace(/\]$/, "").toLowerCase();
+  if (/^10(?:\.\d{1,3}){3}$/.test(host)) return true;
+  if (/^192\.168(?:\.\d{1,3}){2}$/.test(host)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}$/.test(host)) return true;
+  if (/^169\.254(?:\.\d{1,3}){2}$/.test(host)) return true;
+  if (host.endsWith(".local")) return true;
+  return false;
+}
+
 if (!isLoopbackHost(HOST) && process.env.QUN_NODE_ALLOW_REMOTE !== "1") {
   throw new Error("QUN Node refuses a non-local bind by default. Keep QUN_NODE_HOST at 127.0.0.1; remote binding requires explicit QUN_NODE_ALLOW_REMOTE=1 and a separately secured deployment.");
 }
@@ -44,7 +57,10 @@ for (const peer of PEERS) {
     throw new Error("QUN_NODE_PEERS must contain valid HTTP(S) URLs without embedded credentials.");
   }
   if (parsed.protocol === "http:" && !isLoopbackHost(parsed.hostname)) {
-    throw new Error("Refusing non-local HTTP peer because replication secrets would be sent without TLS: " + peer);
+    const lanOk = process.env.QUN_NODE_ALLOW_LAN_HTTP === "1" && isPrivateLanHost(parsed.hostname);
+    if (!lanOk) {
+      throw new Error("Refusing non-local HTTP peer because replication secrets would be sent without TLS: " + peer + " (on a trusted private LAN set QUN_NODE_ALLOW_LAN_HTTP=1 with a private 10./172.16-31./192.168. address, otherwise use HTTPS).");
+    }
   }
 }
 
@@ -89,6 +105,25 @@ async function capacitySnapshot() {
       note: "Лимиты задаёт владелец устройства через переменные окружения или панель. Нода работает в этих границах."
     }
   };
+}
+
+// Ёмкость, которую узел ОТДАЁТ сети, в формате действия heartbeat координатора.
+// Нужна для живого мониторинга мощности сети и взвешивания наград QUN.
+async function buildRegistryCapacity() {
+  try {
+    const cap = await capacitySnapshot();
+    const n = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+    const storageBytes = cap.storage?.quotaBytes ?? cap.disk?.quotaBytes ?? cap.disk?.totalBytes ?? cap.storage?.storedBytes ?? 0;
+    return {
+      cpuCores: n(cap.cpu?.cores),
+      cpuPercentShared: n(cap.cpu?.computeCpuPercentLimit),
+      ramBytes: n(cap.memory?.totalBytes),
+      storageBytes: n(storageBytes),
+      computeCompleted: n(cap.compute?.jobsCompleted)
+    };
+  } catch {
+    return undefined; // ёмкость необязательна — координатор примет heartbeat и без неё
+  }
 }
 
 function tokenMatches(req) {
@@ -304,7 +339,7 @@ const server = createServer(async (req, res) => {
       const integrity = { checkedAt: new Date().toISOString(), total: manifests.length, verified: integrityVerified, failed: integrityFailed, ok: integrityFailed === 0 };
       return send(res, 200, {
         service: "qun-node",
-        version: "0.1.0",
+        version: "0.1.1",
         status: "ok",
         mode: "local-test-only",
         nodeId: process.env.QUN_NODE_ID || "local-dev-node",
@@ -323,7 +358,7 @@ const server = createServer(async (req, res) => {
         integrity,
         registry: { registered: Boolean(registryState?.nodeId), nodeId: registryState?.nodeId || null, registeredAt: registryState?.registeredAt || null, heartbeat: registryHeartbeatState },
         uptimeSeconds: Math.floor(process.uptime()),
-        safety: { localOnlyByDefault: HOST === "127.0.0.1" || HOST === "::1" || HOST === "localhost", publicEnrollment: false, controlledEnrollment: true, rewardsEnabled: false },
+        safety: { localOnlyByDefault: HOST === "127.0.0.1" || HOST === "::1" || HOST === "localhost", publicEnrollment: false, controlledEnrollment: true, rewardsEnabled: true, rewardsNetwork: "testnet" },
         timestamp: new Date().toISOString()
       }, dashboardCors(req));
     }
@@ -445,9 +480,10 @@ async function sendRegistryHeartbeat() {
   if (!registryState?.nodeId || !registryState?.nodeToken) return;
   const attemptedAt = new Date().toISOString();
   try {
+    const capacity = await buildRegistryCapacity();
     const response = await fetch(REGISTRY_URL, {
       method: "POST", headers: { "Content-Type": "application/json", "apikey": REGISTRY_KEY },
-      body: JSON.stringify({ action: "heartbeat", nodeId: registryState.nodeId, nodeToken: registryState.nodeToken }),
+      body: JSON.stringify({ action: "heartbeat", nodeId: registryState.nodeId, nodeToken: registryState.nodeToken, capacity }),
       signal: AbortSignal.timeout(8000)
     });
     const result = await response.json().catch(() => ({}));
