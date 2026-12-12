@@ -358,7 +358,7 @@ const server = createServer(async (req, res) => {
         integrity,
         registry: { registered: Boolean(registryState?.nodeId), nodeId: registryState?.nodeId || null, registeredAt: registryState?.registeredAt || null, heartbeat: registryHeartbeatState },
         uptimeSeconds: Math.floor(process.uptime()),
-        safety: { localOnlyByDefault: HOST === "127.0.0.1" || HOST === "::1" || HOST === "localhost", publicEnrollment: false, controlledEnrollment: true, rewardsEnabled: true, rewardsNetwork: "testnet" },
+        safety: { localOnlyByDefault: HOST === "127.0.0.1" || HOST === "::1" || HOST === "localhost", publicEnrollment: false, controlledEnrollment: true, rewardsEnabled: false, rewardsNetwork: "testnet" },
         timestamp: new Date().toISOString()
       }, dashboardCors(req));
     }
