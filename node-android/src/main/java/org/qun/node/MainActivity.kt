@@ -152,6 +152,7 @@ class MainActivity : ComponentActivity() {
                             InfoRow("Режим", "Только локальный тест")
                             InfoRow("Регистрация", if (registryId.isBlank()) "Не зарегистрирован" else "В тестовой сети")
                             InfoRow("Уникальный ID", if (registryId.isBlank()) "—" else registryId)
+                            InfoRow("Репликация с ПК", "Пока не реализована")
                             InfoRow("Вознаграждения QUN", "Не реализованы")
                             InfoRow("Данные приложения", formatBytes(totalBytes - freeBytes) + " занято")
                         }
