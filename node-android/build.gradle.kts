@@ -11,8 +11,8 @@ android {
         applicationId = "org.qun.node"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 5
+        versionName = "0.3.2"
     }
     val releaseStorePath = System.getenv("QUN_ANDROID_KEYSTORE_PATH")
     if (!releaseStorePath.isNullOrBlank()) {
@@ -24,7 +24,12 @@ android {
         }
     }
     buildTypes {
-        getByName("debug")
+        getByName("debug") {
+            // CI debug APK is installable beside any previous org.qun.node build,
+            // avoiding signature/package conflicts during early testing.
+            applicationIdSuffix = ".test"
+            versionNameSuffix = "-test"
+        }
         getByName("release") {
             isMinifyEnabled = false
             if (!releaseStorePath.isNullOrBlank()) signingConfig = signingConfigs.getByName("release")
