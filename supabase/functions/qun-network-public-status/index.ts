@@ -23,30 +23,23 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   if (req.method !== "GET") return json({ error: "GET required" }, 405);
   try {
+    // Use only columns verified in the existing public.qun_nodes schema.
     const { data, error } = await db.from("qun_nodes")
-      .select("last_seen_at,cpu_cores,cpu_percent_shared,ram_bytes,storage_bytes,revoked_at")
+      .select("last_seen_at,revoked_at")
       .is("revoked_at", null).limit(5000);
     if (error || !data) return json({ error: "Network status temporarily unavailable" }, 503);
     const now = Date.now();
-    const nodes = data.map(n => ({
-      status: statusOf(n.last_seen_at as string | null, now),
-      cores: Math.min(100_000, Math.max(0, Number(n.cpu_cores) || 0)),
-      sharedPercent: Math.min(100, Math.max(0, Number(n.cpu_percent_shared) || 0)),
-      ramBytes: Math.max(0, Number(n.ram_bytes) || 0),
-      storageBytes: Math.max(0, Number(n.storage_bytes) || 0)
-    }));
-    const online = nodes.filter(n => n.status === "online");
+    const nodes = data.map(n => statusOf(n.last_seen_at as string | null, now));
     return json({
       service: "QUN Network",
       status: "monitoring",
       privacy: "aggregate-only",
-      nodesOnline: online.length,
-      nodesStale: nodes.filter(n => n.status === "stale").length,
       nodesRegistered: nodes.length,
-      sharedCpuCores: Math.round(online.reduce((sum, n) => sum + n.cores * n.sharedPercent / 100, 0) * 100) / 100,
-      reportedRamBytes: online.reduce((sum, n) => sum + n.ramBytes, 0),
-      reportedStorageBytes: online.reduce((sum, n) => sum + n.storageBytes, 0),
-      updatedAt: new Date(now).toISOString()
+      nodesOnline: nodes.filter(s => s === "online").length,
+      nodesStale: nodes.filter(s => s === "stale").length,
+      nodesOffline: nodes.filter(s => s === "offline").length,
+      updatedAt: new Date(now).toISOString(),
+      heartbeatPolicy: { onlineSeconds: 90, staleSeconds: 300 }
     });
   } catch {
     return json({ error: "Network status temporarily unavailable" }, 503);
