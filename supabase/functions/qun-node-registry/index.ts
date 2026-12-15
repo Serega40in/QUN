@@ -52,6 +52,28 @@ const MAX_CATCHUP_EPOCHS = 24;                       // не более 24 эп�
 const ONLINE_MS = 90_000, STALE_MS = 300_000;
 const W = { uptime: 0.4, cpu: 0.3, storage: 0.2 };   // веса вклада (compute позже)
 
+// Ёмкость из heartbeat узла → колонки qun_nodes. Всё, что не проходит проверку, отбрасывается.
+const MODEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:\/-]{0,99}$/;
+function sanitizeCapacity(raw: unknown) {
+  if (!raw || typeof raw !== "object") return null;
+  const c = raw as Record<string, unknown>;
+  const int = (v: unknown, max: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? Math.min(Math.floor(n), max) : null;
+  };
+  const models = Array.isArray(c.aiModels)
+    ? [...new Set((c.aiModels as unknown[]).filter((m): m is string => typeof m === "string" && MODEL_RE.test(m)))].slice(0, 16)
+    : [];
+  return {
+    cpu_cores: int(c.cpuCores, 4096),
+    cpu_percent_shared: int(c.cpuPercentShared, 100),
+    ram_bytes: int(c.ramBytes, Number.MAX_SAFE_INTEGER),
+    storage_bytes: int(c.storageBytes, Number.MAX_SAFE_INTEGER),
+    compute_completed: int(c.computeCompleted, Number.MAX_SAFE_INTEGER),
+    ai_models: models
+  };
+}
+
 function nodeStatus(lastSeenAt: string | null, now: number) {
   const seen = lastSeenAt ? Date.parse(lastSeenAt) : 0;
   if (seen && now - seen <= ONLINE_MS) return "online";
@@ -216,27 +238,56 @@ Deno.serve(async (req: Request) => {
         .select("node_id,token_hash,revoked_at").eq("node_id", nodeId).maybeSingle();
       if (readError || !node || node.revoked_at || node.token_hash !== tokenHash) return json({ error: "Unauthorized node" }, 401);
       const now = new Date().toISOString();
-      // Only update columns that exist in the current production schema.
-      // Capacity metrics are intentionally not persisted until a reviewed schema migration is applied.
+      const capacity = sanitizeCapacity(body.capacity);
+      // Ёмкость пишется только после миграции 20261215100000_qun_network_ai_v1
+      // (флаг QUN_STORE_CAPACITY=1). Без флага — прежнее поведение.
+      if (capacity && Deno.env.get("QUN_STORE_CAPACITY") === "1") {
+        const { error } = await db.from("qun_nodes").update({ last_seen_at: now, ...capacity, capacity_reported_at: now }).eq("node_id", nodeId);
+        if (!error) return json({ ok: true, nodeId, serverTime: now, heartbeatIntervalSeconds: 30, capacityStored: true });
+        console.error("QUN heartbeat capacity write failed; falling back", error.message);
+      }
       const { error } = await db.from("qun_nodes").update({ last_seen_at: now }).eq("node_id", nodeId);
       if (error) return json({ error: "Heartbeat could not be stored" }, 500);
-      return json({ ok: true, nodeId, serverTime: now, heartbeatIntervalSeconds: 30 });
+      return json({ ok: true, nodeId, serverTime: now, heartbeatIntervalSeconds: 30, capacityStored: false });
     }
     if (action === "network") {
       // Public legacy network action is aggregate-only and read-only.
       // Do not settle/mint rewards as a side effect of a status request.
       const now = Date.now();
+      const withCapacity = Deno.env.get("QUN_STORE_CAPACITY") === "1";
+      const columns = withCapacity
+        ? "node_id,last_seen_at,revoked_at,cpu_cores,cpu_percent_shared,ram_bytes,storage_bytes,ai_models,ai_trusted"
+        : "node_id,last_seen_at,revoked_at";
       const { data, error } = await db.from("qun_nodes")
-        .select("node_id,last_seen_at,revoked_at").is("revoked_at", null).limit(5000);
+        .select(columns).is("revoked_at", null).limit(5000);
       if (error || !data) return json({ error: "Network status unavailable" }, 500);
-      const statuses = data.map(n => nodeStatus(n.last_seen_at as string | null, now));
+      const rows = data as Record<string, unknown>[];
+      const statuses = rows.map(n => nodeStatus(n.last_seen_at as string | null, now));
+      const online = rows.filter((_, i) => statuses[i] === "online");
+      const sum = (key: string) => online.reduce((s, n) => s + (Number(n[key]) || 0), 0);
+      const aiModels = new Set<string>();
+      let aiNodesOnline = 0;
+      for (const n of online) {
+        const models = Array.isArray(n.ai_models) ? n.ai_models as string[] : [];
+        if (n.ai_trusted && models.length) { aiNodesOnline++; models.forEach(m => aiModels.add(m)); }
+      }
       return json({
         network: {
           nodesTotal: statuses.length,
           nodesOnline: statuses.filter(s => s === "online").length,
           nodesStale: statuses.filter(s => s === "stale").length,
           nodesOffline: statuses.filter(s => s === "offline").length,
-          updatedAt: new Date(now).toISOString()
+          updatedAt: new Date(now).toISOString(),
+          // Формат docs/node/network/: суммы по онлайн-узлам (null — ёмкость ещё не сохраняется).
+          capacityStored: withCapacity,
+          totalCpuCores: withCapacity ? sum("cpu_cores") : null,
+          totalCpuSharedCores: withCapacity
+            ? online.reduce((s, n) => s + (Number(n.cpu_cores) || 0) * (Number(n.cpu_percent_shared) || 0) / 100, 0)
+            : null,
+          totalRamBytes: withCapacity ? sum("ram_bytes") : null,
+          totalStorageBytes: withCapacity ? sum("storage_bytes") : null,
+          aiNodesOnline: withCapacity ? aiNodesOnline : null,
+          aiModels: withCapacity ? [...aiModels].sort() : []
         },
         rewards: { enabled: false, note: "Rewards are disabled pending review." },
         nodes: []
