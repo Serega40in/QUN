@@ -1,0 +1,84 @@
+name: QUN AI daily improvement
+
+# Ежедневный цикл улучшения QUN AI:
+#  1) пересобрать индекс базы знаний из docs/qun-ai/knowledge;
+#  2) офлайн-проверка поиска (всегда) и онлайн-прогон контрольных вопросов (если задан секрет QUN_AI_EVAL_URL);
+#  3) сохранить отчёт в docs/qun-ai/eval/ и открыть pull request.
+# Ничего не выкатывается автоматически: изменения попадают в main только после ревью и merge человеком.
+
+on:
+  schedule:
+    - cron: "0 3 * * *"   # 06:00 МСК
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - "docs/qun-ai/knowledge/**"
+      - "services/qun-ai-eval/**"
+      - "supabase/functions/qun-ai-chat/**"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: qun-ai-daily
+  cancel-in-progress: false
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Unit tests (knowledge index, retrieval, eval runner)
+        working-directory: services/qun-ai-eval
+        run: node --test test/
+
+      - name: Rebuild knowledge index
+        run: node services/qun-ai-eval/build-knowledge.mjs
+
+      - name: Offline retrieval eval
+        run: node services/qun-ai-eval/eval.mjs --offline --min 0.9 --out docs/qun-ai/eval/latest-offline.json
+
+      - name: Online eval against deployed QUN AI
+        if: github.event_name != 'pull_request'
+        env:
+          QUN_AI_EVAL_URL: ${{ secrets.QUN_AI_EVAL_URL }}
+          QUN_AI_EVAL_KEY: ${{ secrets.QUN_AI_EVAL_KEY }}
+        run: |
+          if [ -z "$QUN_AI_EVAL_URL" ]; then
+            echo "QUN_AI_EVAL_URL secret is not set — online eval skipped."
+            exit 0
+          fi
+          # Не роняем job на низком балле: отчёт нужен в PR именно тогда, когда качество упало.
+          node services/qun-ai-eval/eval.mjs --url "$QUN_AI_EVAL_URL" --min 0 --out docs/qun-ai/eval/latest-online.json
+          node -e '
+            const fs = require("fs");
+            const r = JSON.parse(fs.readFileSync("docs/qun-ai/eval/latest-online.json", "utf8"));
+            const line = { ranAt: r.ranAt, gitSha: r.gitSha, total: r.total, passed: r.passed, score: r.score, providers: r.providers,
+                           failed: r.results.filter(x => !x.ok).map(x => x.id) };
+            fs.appendFileSync("docs/qun-ai/eval/history.jsonl", JSON.stringify(line) + "\n");
+          '
+
+      - name: Open pull request with the daily report
+        if: github.event_name != 'pull_request'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: qun-ai/daily-improvement
+          delete-branch: true
+          commit-message: "QUN AI: ежедневное обновление базы знаний и отчёт качества"
+          title: "QUN AI: ежедневный отчёт качества и индекс базы знаний"
+          body: |
+            Автоматический ежедневный цикл QUN AI.
+
+            - `supabase/functions/qun-ai-chat/knowledge.json` — индекс базы знаний, пересобранный из `docs/qun-ai/knowledge/`.
+            - `docs/qun-ai/eval/latest-offline.json` — проверка поиска по базе знаний.
+            - `docs/qun-ai/eval/latest-online.json`, `history.jsonl` — ответы живого QUN AI на контрольные вопросы (если настроен секрет `QUN_AI_EVAL_URL`).
+
+            **Что делать ревьюеру:** посмотреть проваленные кейсы; если QUN AI ошибается из-за пробела в знаниях — дополнить `docs/qun-ai/knowledge/`,
+            если из-за поведения — поправить системный промпт или `services/qun-ai-eval/cases.json`. После merge задеплоить `qun-ai-chat`.
+          labels: qun-ai, automated
