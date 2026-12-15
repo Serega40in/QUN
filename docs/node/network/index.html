@@ -109,7 +109,7 @@ const DEMO = {
     nodesOnline: 3, nodesTotal: 4,
     totalCpuCores: 28, totalCpuSharedCores: 16.2,
     totalRamBytes: 44 * 1024**3, totalStorageBytes: 620 * 1024**3,
-    networkScore: 7.84, updatedAt: null,
+    aiNodesOnline: 1, aiModels: ["qwen2.5:3b"], updatedAt: null,
   },
   rewards: {
     epoch: 24, totalMintedUnits: 120000000000, maxSupplyUnits: 2100000000000000, decimals: QUN_DECIMALS,
@@ -144,20 +144,26 @@ function render(data, live) {
   document.getElementById("updated").textContent = n.updatedAt ? "обновлено: " + new Date(n.updatedAt).toLocaleString("ru-RU") : "";
   document.getElementById("src-note").textContent = live ? "источник: координатор сети" : "эндпоинт мониторинга ещё не развёрнут — показан пример";
 
+  const na = (v, f) => (v === null || v === undefined ? "—" : f(v));
   const stats = [
     { k: "Узлов онлайн", v: n.nodesOnline, u: "/ " + n.nodesTotal },
-    { k: "Ядер CPU всего", v: n.totalCpuCores, u: "" },
-    { k: "Отдано CPU", v: (n.totalCpuSharedCores ?? 0).toFixed(1), u: "ядер" },
-    { k: "Оперативная память", v: fmtBytes(n.totalRamBytes), u: "" },
-    { k: "Хранилище сети", v: fmtBytes(n.totalStorageBytes), u: "" },
-    { k: "Мощность сети", v: (n.networkScore ?? 0).toFixed(2), u: "ед." },
+    { k: "Ядер CPU всего", v: na(n.totalCpuCores, (x) => x), u: "" },
+    { k: "Отдано CPU", v: na(n.totalCpuSharedCores, (x) => Number(x).toFixed(1)), u: "ядер" },
+    { k: "Оперативная память", v: na(n.totalRamBytes, fmtBytes), u: "" },
+    { k: "Хранилище сети", v: na(n.totalStorageBytes, fmtBytes), u: "" },
+    { k: "AI-узлов онлайн", v: na(n.aiNodesOnline, (x) => x), u: (n.aiModels || []).join(", ") },
   ];
   document.getElementById("stats").innerHTML = stats.map((s) =>
     `<div class="card"><div class="k">${esc(s.k)}</div><div class="v">${esc(s.v)}<span class="u">${esc(s.u)}</span></div></div>`
   ).join("");
 
-  const maxShare = Math.max(1, ...r.leaderboard.map((x) => x.sharePct || 0));
-  document.getElementById("rewards").innerHTML = r.leaderboard.map((x) =>
+  const board = Array.isArray(r.leaderboard) ? r.leaderboard : [];
+  if (!board.length) {
+    document.getElementById("rewards").innerHTML = `<tr><td colspan="4">${esc(r.note || "Начисления выключены.")}</td></tr>`;
+    document.getElementById("emission").textContent = r.enabled === false ? "Награды выключены до проверок proof-of-storage / proof-of-compute." : "";
+  }
+  const maxShare = Math.max(1, ...board.map((x) => x.sharePct || 0));
+  if (board.length) document.getElementById("rewards").innerHTML = board.map((x) =>
     `<tr>
       <td>${esc(x.nodeId)}</td>
       <td class="mono">${esc(shortAddr(x.address))}</td>
@@ -165,10 +171,12 @@ function render(data, live) {
       <td class="num">${fmtQun(x.balanceUnits)}</td>
     </tr>`
   ).join("");
-  document.getElementById("emission").textContent =
+  if (board.length) document.getElementById("emission").textContent =
     `Эпох: ${r.epoch} · выпущено ${fmtQun(r.totalMintedUnits)} из ${fmtQun(r.maxSupplyUnits)} QUN`;
 
-  document.getElementById("nodes").innerHTML = data.nodes.map((d) =>
+  document.getElementById("nodes").innerHTML = !data.nodes.length
+    ? `<tr><td colspan="6">Публичный фид отдаёт только агрегаты; свои узлы смотрите в панели владельца.</td></tr>`
+    : data.nodes.map((d) =>
     `<tr>
       <td><span class="dot ${esc(d.status)}"></span>${esc(d.name || d.nodeId)}</td>
       <td class="num">${d.cpuCores}</td>
