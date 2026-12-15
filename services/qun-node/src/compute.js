@@ -3,7 +3,14 @@ import { readFile } from "node:fs/promises";
 const DEFAULT_BASE = "https://qdxjltqlnphvzafapncm.supabase.co";
 const DEFAULT_KEY = "sb_publishable_aCUwbGYj_kUU8nVUu1kWmQ_-d-8fp8L";
 
-export function createComputeWorker({ credentialsFile, base = DEFAULT_BASE, publishableKey = DEFAULT_KEY, pollMs = 20000 } = {}) {
+// Типы заданий, которые узел умеет выполнять. ai_inference появляется только если
+// владелец включил локальный инференс (QUN_NODE_AI_MODELS) и модели установлены.
+export async function supportedJobs(inference) {
+  const aiModels = inference && inference.enabled() ? await inference.availableModels() : [];
+  return { jobTypes: aiModels.length ? ["health_check", "ai_inference"] : ["health_check"], aiModels };
+}
+
+export function createComputeWorker({ credentialsFile, base = DEFAULT_BASE, publishableKey = DEFAULT_KEY, pollMs = 20000, inference = null } = {}) {
   let running = false;
   let loopPromise = null;
   let wakeTimer = null;
@@ -18,6 +25,9 @@ export function createComputeWorker({ credentialsFile, base = DEFAULT_BASE, publ
     lastJobId: null,
     jobsCompleted: 0,
     jobsFailed: 0,
+    aiJobsCompleted: 0,
+    jobTypes: ["health_check"],
+    aiModels: [],
     lastError: null,
     message: "Вычисления выключены. Запустите их вручную."
   };
@@ -70,8 +80,21 @@ export function createComputeWorker({ credentialsFile, base = DEFAULT_BASE, publ
     }, 45000);
     try {
       const type = job.job_type || job.type;
+      if (type === "ai_inference") {
+        if (!inference || !inference.enabled()) {
+          throw new Error("Задание ai_inference отклонено: локальный инференс на этом узле выключен.");
+        }
+        const payload = job.payload || job.input || job.params || {};
+        const result = { ...(await inference.run(payload)), nodeId: creds.nodeId, completedAt: new Date().toISOString() };
+        await api("complete_job", creds, { jobId, result });
+        state.jobsCompleted += 1;
+        state.aiJobsCompleted += 1;
+        state.lastError = null;
+        state.message = "AI-задание " + jobId + " выполнено моделью " + result.model + ".";
+        return;
+      }
       if (type !== "health_check") {
-        throw new Error("Задание безопасно отклонено: в этой версии разрешён только health_check. AI-workflow ещё не подключён.");
+        throw new Error("Задание безопасно отклонено: тип «" + String(type).slice(0, 40) + "» не поддерживается этим узлом.");
       }
       const result = {
         provider: "qun-node-compute",
@@ -81,7 +104,7 @@ export function createComputeWorker({ credentialsFile, base = DEFAULT_BASE, publ
         platform: process.platform,
         architecture: process.arch,
         checkedAt: new Date().toISOString(),
-        capabilities: { storage: true, computeQueue: true, comfyui: false },
+        capabilities: { storage: true, computeQueue: true, comfyui: false, aiInference: state.aiModels.length > 0, aiModels: state.aiModels },
         note: "Проверка очереди и вычислительного агента; генерация медиа пока не включена."
       };
       await api("complete_job", creds, { jobId, result });
@@ -104,10 +127,15 @@ export function createComputeWorker({ credentialsFile, base = DEFAULT_BASE, publ
   async function loop(creds) {
     while (running) {
       try {
-        await api("node_heartbeat", creds);
+        // jobTypes/aiModels — дополнительные поля; старый координатор их игнорирует
+        // и продолжает выдавать только health_check (обратная совместимость).
+        const caps = await supportedJobs(inference);
+        state.jobTypes = caps.jobTypes;
+        state.aiModels = caps.aiModels;
+        await api("node_heartbeat", creds, { capabilities: caps });
         state.lastHeartbeatAt = new Date().toISOString();
         state.lastError = null;
-        const response = await api("claim_job", creds);
+        const response = await api("claim_job", creds, caps);
         const job = response.job || null;
         if (job) await processJob(job, creds);
         else state.message = "Вычислительный узел онлайн; ожидает задания.";
@@ -154,7 +182,7 @@ export function createComputeWorker({ credentialsFile, base = DEFAULT_BASE, publ
   }
 
   function snapshot() {
-    return { ...state };
+    return { ...state, inference: inference ? inference.snapshot() : { enabled: false } };
   }
 
   return { start, stop, snapshot };

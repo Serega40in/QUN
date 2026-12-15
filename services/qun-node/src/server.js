@@ -6,6 +6,7 @@ import { readFile, writeFile, statfs } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { LocalStorage, sha256 } from "./storage.js";
 import { createComputeWorker } from "./compute.js";
+import { createLocalInference, parseModelList } from "./inference.js";
 
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_FILE = path.resolve(MODULE_DIR, "../public/index.html");
@@ -22,7 +23,15 @@ const SHARED_TOKEN = process.env.QUN_NODE_SHARED_TOKEN || "";
 const REGISTRY_URL = process.env.QUN_NODE_REGISTRY_URL || "https://qdxjltqlnphvzafapncm.supabase.co/functions/v1/qun-node-registry";
 const REGISTRY_KEY = process.env.QUN_NODE_REGISTRY_KEY || "sb_publishable_aCUwbGYj_kUU8nVUu1kWmQ_-d-8fp8L";
 const REGISTRY_FILE = path.join(DATA_DIR, "registry.json");
-const computeWorker = createComputeWorker({ credentialsFile: REGISTRY_FILE, base: new URL(REGISTRY_URL).origin, publishableKey: REGISTRY_KEY });
+// Локальный AI-инференс (Ollama). Выключен, пока владелец не задаст QUN_NODE_AI_MODELS,
+// например: QUN_NODE_AI_MODELS=qwen2.5:3b
+const inference = createLocalInference({
+  endpoint: process.env.QUN_NODE_OLLAMA_URL || "http://127.0.0.1:11434",
+  allowedModels: parseModelList(process.env.QUN_NODE_AI_MODELS),
+  maxOutputTokens: Math.min(2048, Math.max(32, Number(process.env.QUN_NODE_AI_MAX_TOKENS || 1024))),
+  timeoutMs: Math.min(600000, Math.max(5000, Number(process.env.QUN_NODE_AI_TIMEOUT_MS || 120000)))
+});
+const computeWorker = createComputeWorker({ credentialsFile: REGISTRY_FILE, base: new URL(REGISTRY_URL).origin, publishableKey: REGISTRY_KEY, inference });
 let registryState = null;
 let registryHeartbeatState = { ok: false, lastAttemptAt: null, lastSuccessAt: null, error: null };
 try { registryState = JSON.parse(await readFile(REGISTRY_FILE, "utf8")); } catch {}
@@ -99,6 +108,7 @@ async function capacitySnapshot() {
     },
     storage: await storage.stats(),
     compute: computeWorker.snapshot(),
+    ai: { ...inference.snapshot(), availableModels: await inference.availableModels() },
     limits: {
       maxDiskMb: MAX_DISK_MB || null,
       computeCpuPercent: COMPUTE_CPU_PERCENT,
@@ -119,7 +129,8 @@ async function buildRegistryCapacity() {
       cpuPercentShared: n(cap.cpu?.computeCpuPercentLimit),
       ramBytes: n(cap.memory?.totalBytes),
       storageBytes: n(storageBytes),
-      computeCompleted: n(cap.compute?.jobsCompleted)
+      computeCompleted: n(cap.compute?.jobsCompleted),
+      aiModels: Array.isArray(cap.ai?.availableModels) ? cap.ai.availableModels.slice(0, 16) : []
     };
   } catch {
     return undefined; // ёмкость необязательна — координатор примет heartbeat и без неё
