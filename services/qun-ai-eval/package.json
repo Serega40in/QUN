@@ -1,0 +1,16 @@
+{
+  "name": "@qun/ai-eval",
+  "version": "0.1.0",
+  "private": true,
+  "description": "QUN AI: knowledge index builder and daily quality evaluation",
+  "type": "module",
+  "scripts": {
+    "build:knowledge": "node build-knowledge.mjs",
+    "eval:offline": "node eval.mjs --offline",
+    "eval": "node eval.mjs",
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=23.6"
+  }
+}
