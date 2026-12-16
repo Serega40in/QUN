@@ -100,6 +100,12 @@ test("replication recovers after peer returns and repairs a corrupted copy", { t
       headers: { Origin: "https://serega40in.github.io" }
     });
     assert.equal(dashboardHealthResponse.headers.get("access-control-allow-origin"), "https://serega40in.github.io");
+    const customDomainPreflight = await fetch(urlA + "/enroll", {
+      method: "OPTIONS",
+      headers: { Origin: "https://quniverse.ru", "Access-Control-Request-Method": "POST" }
+    });
+    assert.equal(customDomainPreflight.status, 204);
+    assert.equal(customDomainPreflight.headers.get("access-control-allow-origin"), "https://quniverse.ru");
     const deniedOriginResponse = await fetch(urlA + "/health", {
       headers: { Origin: "https://example.com" }
     });

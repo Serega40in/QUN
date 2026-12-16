@@ -229,12 +229,12 @@ function send(res, status, body, extraHeaders = {}) {
   res.end(JSON.stringify(body));
 }
 
-const DASHBOARD_ORIGIN = "https://serega40in.github.io";
+const DASHBOARD_ORIGINS = new Set(["https://serega40in.github.io", "https://quniverse.ru"]);
 function dashboardCors(req) {
   const origin = req.headers.origin;
-  if (origin !== DASHBOARD_ORIGIN) return {};
+  if (!DASHBOARD_ORIGINS.has(origin)) return {};
   return {
-    "Access-Control-Allow-Origin": DASHBOARD_ORIGIN,
+    "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
     "Vary": "Origin",
@@ -282,7 +282,7 @@ const server = createServer(async (req, res) => {
 
     if (url.pathname.startsWith("/compute/")) {
       const origin = req.headers.origin;
-      const allowedOrigins = new Set([`http://${HOST}:${PORT}`, `http://localhost:${PORT}`, DASHBOARD_ORIGIN]);
+      const allowedOrigins = new Set([`http://${HOST}:${PORT}`, `http://localhost:${PORT}`, ...DASHBOARD_ORIGINS]);
       if (origin && !allowedOrigins.has(origin)) return send(res, 403, { error: "Origin not allowed" });
       const cors = dashboardCors(req);
       if (req.method === "GET" && url.pathname === "/compute/status") {
