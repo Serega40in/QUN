@@ -6,6 +6,7 @@ import { readFile, writeFile, statfs } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { LocalStorage, sha256 } from "./storage.js";
 import { createComputeWorker } from "./compute.js";
+import { createAiBridgeWorker } from "./ai-bridge-worker.js";
 
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_FILE = path.resolve(MODULE_DIR, "../public/index.html");
@@ -23,6 +24,13 @@ const REGISTRY_URL = process.env.QUN_NODE_REGISTRY_URL || "https://qdxjltqlnphvz
 const REGISTRY_KEY = process.env.QUN_NODE_REGISTRY_KEY || "sb_publishable_aCUwbGYj_kUU8nVUu1kWmQ_-d-8fp8L";
 const REGISTRY_FILE = path.join(DATA_DIR, "registry.json");
 const computeWorker = createComputeWorker({ credentialsFile: REGISTRY_FILE, base: new URL(REGISTRY_URL).origin, publishableKey: REGISTRY_KEY });
+const aiBridgeWorker = createAiBridgeWorker({
+  credentialsFile: REGISTRY_FILE,
+  base: new URL(REGISTRY_URL).origin,
+  publishableKey: REGISTRY_KEY,
+  ollamaUrl: process.env.QUN_OLLAMA_BASE_URL || "http://127.0.0.1:11434",
+  model: process.env.QUN_AI_BRIDGE_MODEL || process.env.OLLAMA_MODEL || ""
+});
 let registryState = null;
 let registryHeartbeatState = { ok: false, lastAttemptAt: null, lastSuccessAt: null, error: null };
 try { registryState = JSON.parse(await readFile(REGISTRY_FILE, "utf8")); } catch {}
@@ -262,7 +270,7 @@ async function readJson(req) {
 const server = createServer(async (req, res) => {
   const url = new URL(req.url || "/", "http://127.0.0.1");
   try {
-    if (["/health", "/capacity", "/enroll", "/test-transfer", "/test-transfer/status", "/compute/status", "/compute/start", "/compute/stop"].includes(url.pathname) && req.method === "OPTIONS") {
+    if (["/health", "/capacity", "/enroll", "/test-transfer", "/test-transfer/status", "/compute/status", "/compute/start", "/compute/stop", "/ai-bridge/status", "/ai-bridge/start", "/ai-bridge/stop"].includes(url.pathname) && req.method === "OPTIONS") {
       const headers = dashboardCors(req);
       if (!headers["Access-Control-Allow-Origin"]) return send(res, 403, { error: "Origin not allowed" });
       res.writeHead(204, headers);
@@ -282,7 +290,7 @@ const server = createServer(async (req, res) => {
 
     if (url.pathname.startsWith("/compute/")) {
       const origin = req.headers.origin;
-      const allowedOrigins = new Set([`http://${HOST}:${PORT}`, `http://localhost:${PORT}`, DASHBOARD_ORIGIN]);
+      const allowedOrigins = new Set(["http://" + HOST + ":" + PORT, "http://localhost:" + PORT, ...DASHBOARD_ORIGINS]);
       if (origin && !allowedOrigins.has(origin)) return send(res, 403, { error: "Origin not allowed" });
       const cors = dashboardCors(req);
       if (req.method === "GET" && url.pathname === "/compute/status") {
@@ -300,6 +308,28 @@ const server = createServer(async (req, res) => {
         return send(res, 200, await computeWorker.stop(), cors);
       }
       return send(res, 404, { error: "Unknown compute endpoint" }, cors);
+    }
+
+    if (url.pathname.startsWith("/ai-bridge/")) {
+      const origin = req.headers.origin;
+      const allowedOrigins = new Set(["http://" + HOST + ":" + PORT, "http://localhost:" + PORT, ...DASHBOARD_ORIGINS]);
+      if (origin && !allowedOrigins.has(origin)) return send(res, 403, { error: "Origin not allowed" });
+      const cors = dashboardCors(req);
+      if (req.method === "GET" && url.pathname === "/ai-bridge/status") {
+        return send(res, 200, aiBridgeWorker.snapshot(), cors);
+      }
+      if (req.method === "POST" && url.pathname === "/ai-bridge/start") {
+        try {
+          const state = await aiBridgeWorker.start();
+          return send(res, 200, state, cors);
+        } catch (error) {
+          return send(res, 409, { ...aiBridgeWorker.snapshot(), error: error instanceof Error ? error.message : "Could not start QUN AI bridge" }, cors);
+        }
+      }
+      if (req.method === "POST" && url.pathname === "/ai-bridge/stop") {
+        return send(res, 200, await aiBridgeWorker.stop(), cors);
+      }
+      return send(res, 404, { error: "Unknown QUN AI bridge endpoint" }, cors);
     }
 
     if (req.method === "POST" && url.pathname === "/enroll") {
@@ -355,6 +385,7 @@ const server = createServer(async (req, res) => {
         peerCount: PEERS.length,
         replicationEnabled: PEERS.length > 0 && SHARED_TOKEN.length >= 32,
         reconciliation: lastReconciliation,
+        aiBridge: aiBridgeWorker.snapshot(),
         integrity,
         registry: { registered: Boolean(registryState?.nodeId), nodeId: registryState?.nodeId || null, registeredAt: registryState?.registeredAt || null, heartbeat: registryHeartbeatState },
         uptimeSeconds: Math.floor(process.uptime()),
