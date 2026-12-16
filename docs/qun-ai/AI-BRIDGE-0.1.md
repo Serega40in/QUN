@@ -154,11 +154,11 @@ GitHub QUN: код, решения, контекст, проверяемые р�
 
 ## 9. Источники проекта
 
-- [QUN Node README](../services/qun-node/README.md)
+- [QUN Node README](../../services/qun-node/README.md)
 - [QUN Desktop Agent architecture](../architecture/qun-desktop-agent-v0.1.md)
 - [QUN decentralized AI roadmap](./DECENTRALIZED-AI-ARCHITECTURE.md)
 - [QUN Model Router](./model-router-v0.1.md)
-- [QUN Chain Prototype README](../services/qun-chain-prototype/README.md)
+- [QUN Chain Prototype README](../../services/qun-chain-prototype/README.md)
 - [QUN Core 0.1](https://github.com/Serega40in/qun-core-01)
 
 **Следующий технический шаг:** не публиковать новый порт, а сначала проверить фактическую конфигурацию Ollama на QUN OS. После этого реализовать M1 небольшим изолированным PR, начиная с тестов доступа и обмена сообщениями.
