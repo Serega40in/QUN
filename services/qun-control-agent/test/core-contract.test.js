@@ -26,7 +26,7 @@ test("legacy shared-key agent remains browser-only", () => {
 test("Windows pairing grants only the two read-only system capabilities", () => {
   assert.match(source, /platform === "windows"\s*\?\s*\["system\.get_info", "system\.list_processes"\]/);
   assert.match(source, /"windows" && platform !== "browser" && platform !== "android"/);
-  assert.match(source, /device\.platform !== "browser" && device\.platform !== "android"/);
+  assert.match(source, /!\["browser", "android", "windows"\]\.includes\(device\.platform\)/);
 });
 
 test("Core exposes distinct system inventory MCP tools", () => {
