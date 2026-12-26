@@ -15,8 +15,16 @@ const ALLOWED_ACTIONS = new Set([
   "browser.read_active_page",
   "browser.open_url",
   "browser.execute_plan",
+  "system.get_info",
+  "system.list_processes",
 ]);
 const ALLOWED_CAPABILITIES = new Set([
+  "browser.list_tabs",
+  "browser.read_active_page",
+  "browser.open_url",
+  "browser.execute_plan",
+]);
+const ALLOWED_AGENT_ACTIONS = new Set([
   "browser.list_tabs",
   "browser.read_active_page",
   "browser.open_url",
@@ -146,6 +154,25 @@ function validateBrowserSteps(raw: unknown): Array<Record<string, unknown>> {
   return steps;
 }
 
+function validateSystemActionArgs(action: string, raw: unknown): Record<string, unknown> {
+  if (!isPlainObject(raw)) throw new Error("System action args must be a JSON object.");
+  if (action === "system.get_info") {
+    if (Object.keys(raw).length !== 0) throw new Error("system.get_info does not accept arguments.");
+    return {};
+  }
+  if (action === "system.list_processes") {
+    if (Object.keys(raw).some((key) => key !== "limit")) {
+      throw new Error("system.list_processes accepts only the limit argument.");
+    }
+    const limit = raw.limit === undefined ? 100 : raw.limit;
+    if (!Number.isInteger(limit) || (limit as number) < 1 || (limit as number) > 100) {
+      throw new Error("limit must be an integer between 1 and 100.");
+    }
+    return { limit };
+  }
+  throw new Error("Unsupported system action.");
+}
+
 const supabaseUrl = Deno.env.get("SUPABASE_URL");
 const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? (() => {
   try {
@@ -167,27 +194,33 @@ function textResult(value: unknown, isError = false) {
     ...(isError ? { isError: true } : {}),
   };
 }
-async function requireOnlineDevice(deviceId = "windows-main") {
+async function requireOnlineDevice(ownerId: string, deviceId = "s40in-chrome-main") {
   if (!db) throw new Error("QUN Agent Core database is not configured.");
   const { data, error } = await db
     .from("qun_agent_devices")
-    .select("device_id,name,platform,status,version,capabilities,last_seen_at,last_error")
+    .select("device_id,name,platform,status,version,capabilities,last_seen_at,last_error,owner_id")
     .eq("device_id", deviceId)
+    .eq("owner_id", ownerId)
     .maybeSingle();
   if (error) throw new Error("Could not read device status: " + error.message);
-  if (!data) throw new Error("Device has not registered yet. Start and connect the QUN/PULT agent on the target device.");
+  if (!data) throw new Error("Device is not paired to the signed-in QUN ID. Pair this device from QUN Desktop first.");
   const lastSeenMs = data.last_seen_at ? Date.parse(data.last_seen_at) : 0;
   const online = data.status === "online" && Number.isFinite(lastSeenMs) && Date.now() - lastSeenMs < DEVICE_ONLINE_MS;
   if (!online) throw new Error("Device " + deviceId + " is offline. Start the QUN local agent and check its connection to the cloud API.");
   return data;
 }
-async function enqueueAndWait(action: string, args: Record<string, unknown>, deviceId = "windows-main") {
+async function enqueueAndWait(action: string, args: Record<string, unknown>, ownerId: string, deviceId = "s40in-chrome-main") {
   if (!db) throw new Error("QUN Agent Core database is not configured.");
   if (!ALLOWED_ACTIONS.has(action)) throw new Error("This action is not enabled in the current release.");
   const commandArgs = action === "browser.execute_plan"
     ? { steps: validateBrowserSteps(args.steps) }
+    : action.startsWith("system.")
+    ? validateSystemActionArgs(action, args)
     : args;
-  await requireOnlineDevice(deviceId);
+  const device = await requireOnlineDevice(ownerId, deviceId);
+  if (!Array.isArray(device.capabilities) || !device.capabilities.includes(action)) {
+    throw new Error("The paired device does not advertise this capability: " + action);
+  }
 
   const { data: created, error: insertError } = await db
     .from("qun_agent_commands")
@@ -196,7 +229,7 @@ async function enqueueAndWait(action: string, args: Record<string, unknown>, dev
       action,
       args: commandArgs,
       status: "queued",
-      requested_by: "mcp-client",
+      requested_by: ownerId,
     })
     .select("command_id,created_at")
     .single();
@@ -229,7 +262,7 @@ async function enqueueAndWait(action: string, args: Record<string, unknown>, dev
   };
 }
 
-async function createMcpServer() {
+async function createMcpServer(ownerId: string) {
   const server = new McpServer({
     name: "qun-agent-core",
     version: VERSION,
@@ -247,6 +280,7 @@ async function createMcpServer() {
       const { data: devices, error } = await db
         .from("qun_agent_devices")
         .select("device_id,name,platform,status,version,capabilities,last_seen_at,last_error")
+        .eq("owner_id", ownerId)
         .order("updated_at", { ascending: false })
         .limit(20);
       if (error) return textResult({ error: error.message }, true);
@@ -273,7 +307,7 @@ async function createMcpServer() {
       inputSchema: z.object({}),
     },
     async () => {
-      try { return textResult(await enqueueAndWait("browser.list_tabs", {})); }
+      try { return textResult(await enqueueAndWait("browser.list_tabs", {}, ownerId)); }
       catch (e) { return textResult(e instanceof Error ? e.message : String(e), true); }
     },
   );
@@ -286,7 +320,7 @@ async function createMcpServer() {
       inputSchema: z.object({}),
     },
     async () => {
-      try { return textResult(await enqueueAndWait("browser.read_active_page", {})); }
+      try { return textResult(await enqueueAndWait("browser.read_active_page", {}, ownerId)); }
       catch (e) { return textResult(e instanceof Error ? e.message : String(e), true); }
     },
   );
@@ -299,7 +333,7 @@ async function createMcpServer() {
       inputSchema: z.object({ url: z.string().min(1).max(4096) }),
     },
     async ({ url }) => {
-      try { return textResult(await enqueueAndWait("browser.open_url", { url: validateWebUrl(url) })); }
+      try { return textResult(await enqueueAndWait("browser.open_url", { url: validateWebUrl(url) }, ownerId)); }
       catch (e) { return textResult(e instanceof Error ? e.message : String(e), true); }
     },
   );
@@ -310,17 +344,46 @@ async function createMcpServer() {
       title: "Execute Browser Plan",
       description: "Queue a validated plan of up to 8 browser actions for a paired browser device. The device shows a local approval prompt before execution. Actions are limited to navigation, page reading, ordinary clicks, text-field entry, scrolling and short waits; arbitrary code, password fields and form submission are not supported.",
       inputSchema: z.object({
-        deviceId: z.string().regex(/^[a-z0-9][a-z0-9-]{2,63}$/).default("pult-chrome-main"),
+        deviceId: z.string().regex(/^[a-z0-9][a-z0-9-]{2,63}$/).default("s40in-chrome-main"),
         steps: z.array(z.unknown()).min(1).max(8),
       }),
     },
     async ({ deviceId, steps }) => {
       try {
         const validatedSteps = validateBrowserSteps(steps);
-        return textResult(await enqueueAndWait("browser.execute_plan", { steps: validatedSteps }, deviceId));
+        return textResult(await enqueueAndWait("browser.execute_plan", { steps: validatedSteps }, ownerId, deviceId));
       } catch (e) {
         return textResult(e instanceof Error ? e.message : String(e), true);
       }
+    },
+  );
+
+  server.registerTool(
+    "qun_system_get_info",
+    {
+      title: "Get Windows System Information",
+      description: "Read a limited system inventory from an explicitly paired Windows device. Returns OS, CPU, memory and uptime; it does not change settings or inspect user files.",
+      inputSchema: z.object({ deviceId: z.string().regex(/^[a-z0-9][a-z0-9-]{2,63}$/) }),
+    },
+    async ({ deviceId }) => {
+      try { return textResult(await enqueueAndWait("system.get_info", {}, ownerId, deviceId)); }
+      catch (e) { return textResult(e instanceof Error ? e.message : String(e), true); }
+    },
+  );
+
+  server.registerTool(
+    "qun_system_list_processes",
+    {
+      title: "List Windows Processes",
+      description: "Read the process names, PIDs, memory use and CPU time from an explicitly paired Windows device. Command lines and environment variables are not returned.",
+      inputSchema: z.object({
+        deviceId: z.string().regex(/^[a-z0-9][a-z0-9-]{2,63}$/),
+        limit: z.number().int().min(1).max(100).default(100),
+      }),
+    },
+    async ({ deviceId, limit }) => {
+      try { return textResult(await enqueueAndWait("system.list_processes", { limit }, ownerId, deviceId)); }
+      catch (e) { return textResult(e instanceof Error ? e.message : String(e), true); }
     },
   );
 
@@ -335,7 +398,9 @@ async function createMcpServer() {
       if (!db) return textResult({ error: "Database is not configured." }, true);
       const { data, error } = await db.from("qun_agent_devices")
         .select("device_id,name,platform,status,version,capabilities,last_seen_at,last_error")
-        .eq("device_id", "qun-android-main").maybeSingle();
+        .eq("device_id", "qun-android-main")
+        .eq("owner_id", ownerId)
+        .maybeSingle();
       if (error) return textResult({ error: error.message }, true);
       if (!data) return textResult({ connected: false, message: "Pair QUN on the Android phone first." });
       const lastSeen = data.last_seen_at ? Date.parse(data.last_seen_at) : 0;
@@ -352,7 +417,7 @@ async function createMcpServer() {
       inputSchema: z.object({}),
     },
     async () => {
-      try { return textResult(await enqueueAndWait("browser.list_tabs", {}, "qun-android-main")); }
+      try { return textResult(await enqueueAndWait("browser.list_tabs", {}, ownerId, "qun-android-main")); }
       catch (e) { return textResult(e instanceof Error ? e.message : String(e), true); }
     },
   );
@@ -365,7 +430,7 @@ async function createMcpServer() {
       inputSchema: z.object({}),
     },
     async () => {
-      try { return textResult(await enqueueAndWait("browser.read_active_page", {}, "qun-android-main")); }
+      try { return textResult(await enqueueAndWait("browser.read_active_page", {}, ownerId, "qun-android-main")); }
       catch (e) { return textResult(e instanceof Error ? e.message : String(e), true); }
     },
   );
@@ -378,7 +443,7 @@ async function createMcpServer() {
       inputSchema: z.object({ url: z.string().min(1).max(4096) }),
     },
     async ({ url }) => {
-      try { return textResult(await enqueueAndWait("browser.open_url", { url: validateWebUrl(url) }, "qun-android-main")); }
+      try { return textResult(await enqueueAndWait("browser.open_url", { url: validateWebUrl(url) }, ownerId, "qun-android-main")); }
       catch (e) { return textResult(e instanceof Error ? e.message : String(e), true); }
     },
   );
@@ -391,7 +456,7 @@ async function createMcpServer() {
       inputSchema: z.object({ steps: z.array(z.unknown()).min(1).max(8) }),
     },
     async ({ steps }) => {
-      try { return textResult(await enqueueAndWait("browser.execute_plan", { steps: validateBrowserSteps(steps) }, "qun-android-main")); }
+      try { return textResult(await enqueueAndWait("browser.execute_plan", { steps: validateBrowserSteps(steps) }, ownerId, "qun-android-main")); }
       catch (e) { return textResult(e instanceof Error ? e.message : String(e), true); }
     },
   );
@@ -412,6 +477,13 @@ async function createMcpServer() {
         .maybeSingle();
       if (error) return textResult({ error: error.message }, true);
       if (!data) return textResult({ error: "Command not found." }, true);
+      const { data: ownedDevice, error: ownerError } = await db
+        .from("qun_agent_devices")
+        .select("device_id")
+        .eq("device_id", data.device_id)
+        .eq("owner_id", ownerId)
+        .maybeSingle();
+      if (ownerError || !ownedDevice) return textResult({ error: "Command not found." }, true);
       return textResult(data);
     },
   );
@@ -419,17 +491,33 @@ async function createMcpServer() {
   return server;
 }
 
+function mcpResourceMetadataUrl() {
+  return "https://qdxjltqlnphvzafapncm.supabase.co/functions/v1/qun-agent-core/.well-known/oauth-protected-resource";
+}
+function mcpUnauthorized() {
+  return new Response(JSON.stringify({ error: "Sign in with QUN ID to use QUN Agent Core MCP." }), {
+    status: 401,
+    headers: {
+      ...corsHeaders,
+      "Content-Type": "application/json; charset=utf-8",
+      "Access-Control-Expose-Headers": "WWW-Authenticate",
+      "WWW-Authenticate": 'Bearer resource_metadata="' + mcpResourceMetadataUrl() + '", scope="openid profile email"',
+    },
+  });
+}
 async function handleMcp(req: Request): Promise<Response> {
-  const key = Deno.env.get("QUN_AGENT_MCP_KEY");
-  if (!key || key.length < 32) return errorResponse("QUN Agent Core MCP key is not configured. Set QUN_AGENT_MCP_KEY in Supabase Edge Function Secrets.", 503);
-  if (!authorized(req, key)) return errorResponse("Unauthorized MCP client.", 401);
   if (!db) return errorResponse("QUN Agent Core database is not configured.", 503);
+  const accessToken = bearer(req);
+  if (!accessToken) return mcpUnauthorized();
+  const { data: authData, error: authError } = await db.auth.getUser(accessToken);
+  if (authError || !authData.user) return mcpUnauthorized();
+  const ownerId = authData.user.id;
   if (req.method !== "POST" && req.method !== "GET" && req.method !== "DELETE") {
     return errorResponse("MCP supports POST, GET, and DELETE.", 405);
   }
 
   try {
-    const server = await createMcpServer();
+    const server = await createMcpServer(ownerId);
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
     });
@@ -494,6 +582,7 @@ async function handleAgentApi(req: Request, path: string): Promise<Response> {
       .maybeSingle();
     if (error) return errorResponse("Could not inspect command queue: " + error.message, 500);
     if (!command) return json({ ok: true, command: null, serverTime: new Date().toISOString() });
+    if (!ALLOWED_AGENT_ACTIONS.has(command.action)) return errorResponse("This action is not enabled for the legacy shared-key agent.", 403);
     let validationError: string | null = null;
     if (command.action === "browser.execute_plan") {
       try {
@@ -561,6 +650,7 @@ async function handleAgentApi(req: Request, path: string): Promise<Response> {
       .maybeSingle();
     if (selectError) return errorResponse("Could not read command queue: " + selectError.message, 500);
     if (!candidate) return json({ ok: true, command: null, serverTime: new Date().toISOString() });
+    if (!ALLOWED_AGENT_ACTIONS.has(candidate.action)) return errorResponse("This action is not enabled for the legacy shared-key agent.", 403);
 
     if (candidate.action === "browser.execute_plan") {
       try {
@@ -652,6 +742,15 @@ async function handlePultApi(req: Request, path: string): Promise<Response> {
     if (!sessionToken) return errorResponse("QUN ID session is required.", 401);
     const { data: auth, error: authError } = await db.auth.getUser(sessionToken);
     if (authError || !auth.user) return errorResponse("QUN ID session is invalid or expired.", 401);
+    const deviceId = typeof body.deviceId === "string" ? body.deviceId : "qun-android-main";
+    if (!validDeviceId(deviceId)) return errorResponse("Invalid deviceId.");
+    const platform = body.platform === undefined
+      ? (deviceId === "qun-android-main" ? "android" : "browser")
+      : body.platform;
+    if (platform !== "windows" && platform !== "browser" && platform !== "android") {
+      return errorResponse("Unsupported pairing platform.");
+    }
+    const deviceName = typeof body.name === "string" ? body.name.trim().slice(0, 100) : "QUN " + platform;
     const since = new Date(Date.now() - 10 * 60_000).toISOString();
     const { count, error: rateError } = await db.from("qun_agent_pairing_codes")
       .select("code_hash", { count: "exact", head: true }).gt("created_at", since);
@@ -661,17 +760,23 @@ async function handlePultApi(req: Request, path: string): Promise<Response> {
     const codeHash = await sha256Hex(pairingCode);
     const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString();
     const { error: insertError } = await db.from("qun_agent_pairing_codes").insert({
-      code_hash: codeHash, expires_at: expiresAt
+      code_hash: codeHash, owner_id: auth.user.id, expires_at: expiresAt
     });
     if (insertError) return errorResponse("Could not create pairing code.", 500);
-    return json({ ok: true, pairingCode, expiresAt, deviceId: "qun-android-main" }, 201);
+    return json({ ok: true, pairingCode, expiresAt, deviceId, platform, name: deviceName }, 201);
   }
 
   if (path === "/pult/pair") {
     const pairingCode = body.pairingCode;
     const deviceId = body.deviceId;
-    const name = typeof body.name === "string" ? body.name.trim().slice(0, 100) : "PULT Browser";
+    const platform = body.platform === undefined
+      ? (deviceId === "qun-android-main" ? "android" : "browser")
+      : body.platform;
+    const name = typeof body.name === "string" ? body.name.trim().slice(0, 100) : "QUN " + String(platform);
     const version = typeof body.version === "string" ? body.version.slice(0, 40) : VERSION;
+    if (platform !== "windows" && platform !== "browser" && platform !== "android") {
+      return errorResponse("Unsupported pairing platform.");
+    }
     if (typeof pairingCode !== "string" || !/^[a-f0-9]{64}$/i.test(pairingCode)) {
       return errorResponse("A valid single-use pairing code is required.", 401);
     }
@@ -680,13 +785,22 @@ async function handlePultApi(req: Request, path: string): Promise<Response> {
     const now = new Date().toISOString();
     const { data: availableCode, error: lookupError } = await db
       .from("qun_agent_pairing_codes")
-      .select("code_hash")
+      .select("code_hash,owner_id")
       .eq("code_hash", codeHash)
       .is("used_at", null)
       .gt("expires_at", now)
       .maybeSingle();
     if (lookupError) return errorResponse("Could not validate pairing code.", 500);
-    if (!availableCode) return errorResponse("Pairing code is invalid, expired, or already used.", 401);
+    if (!availableCode || !availableCode.owner_id) return errorResponse("Pairing code is invalid, expired, or has no QUN ID owner.", 401);
+
+    const { data: existingDevice, error: existingDeviceError } = await db.from("qun_agent_devices")
+      .select("owner_id")
+      .eq("device_id", deviceId)
+      .maybeSingle();
+    if (existingDeviceError) return errorResponse("Could not check existing device ownership.", 500);
+    if (existingDevice?.owner_id && existingDevice.owner_id !== availableCode.owner_id) {
+      return errorResponse("This device is already paired to another QUN ID. Disconnect it from that account before transferring ownership.", 409);
+    }
 
     const { data: consumedCode, error: consumeError } = await db
       .from("qun_agent_pairing_codes")
@@ -694,25 +808,23 @@ async function handlePultApi(req: Request, path: string): Promise<Response> {
       .eq("code_hash", codeHash)
       .is("used_at", null)
       .gt("expires_at", now)
-      .select("code_hash")
+      .select("code_hash,owner_id")
       .maybeSingle();
     if (consumeError) return errorResponse("Could not consume pairing code.", 500);
-    if (!consumedCode) return errorResponse("Pairing code was already used or expired.", 409);
+    if (!consumedCode || !consumedCode.owner_id) return errorResponse("Pairing code was already used or expired.", 409);
 
     const deviceToken = randomHex(32);
     const tokenHash = await sha256Hex(deviceToken);
-    const capabilities = [
-      "browser.list_tabs",
-      "browser.read_active_page",
-      "browser.open_url",
-      "browser.execute_plan",
-    ];
+    const capabilities = platform === "windows"
+      ? ["system.get_info", "system.list_processes"]
+      : ["browser.list_tabs", "browser.read_active_page", "browser.open_url", "browser.execute_plan"];
     const { data: device, error: deviceError } = await db
       .from("qun_agent_devices")
       .upsert({
         device_id: deviceId,
+        owner_id: consumedCode.owner_id,
         name: name || "PULT Chrome",
-        platform: deviceId === "qun-android-main" ? "android" : "browser",
+        platform,
         status: "online",
         version,
         capabilities,
@@ -743,12 +855,12 @@ async function handlePultApi(req: Request, path: string): Promise<Response> {
   const tokenHash = await sha256Hex(token.toLowerCase());
   const { data: device, error: deviceLookupError } = await db
     .from("qun_agent_devices")
-    .select("device_id,platform,revoked_at")
+    .select("device_id,platform,revoked_at,capabilities")
     .eq("device_id", deviceId)
     .eq("token_hash", tokenHash)
     .maybeSingle();
   if (deviceLookupError) return errorResponse("Could not authenticate PULT device.", 500);
-  if (!device || device.revoked_at || (device.platform !== "browser" && device.platform !== "android")) {
+  if (!device || device.revoked_at || !["browser", "android", "windows"].includes(device.platform)) {
     return errorResponse("PULT device token is invalid or revoked.", 401);
   }
 
@@ -776,9 +888,18 @@ async function handlePultApi(req: Request, path: string): Promise<Response> {
     if (error) return errorResponse("Could not inspect PULT queue.", 500);
     if (!command) return json({ ok: true, command: null, serverTime: now });
     let validationError: string | null = null;
+    if (!ALLOWED_ACTIONS.has(command.action) || !Array.isArray(device.capabilities) || !device.capabilities.includes(command.action)) {
+      validationError = "This action is not enabled for the paired device.";
+    }
     if (command.action === "browser.execute_plan") {
       try {
         command.args = { steps: validateBrowserSteps((command.args as Record<string, unknown>)?.steps) };
+      } catch (e) {
+        validationError = e instanceof Error ? e.message : String(e);
+      }
+    } else if (command.action.startsWith("system.")) {
+      try {
+        command.args = validateSystemActionArgs(command.action, command.args);
       } catch (e) {
         validationError = e instanceof Error ? e.message : String(e);
       }
@@ -806,16 +927,26 @@ async function handlePultApi(req: Request, path: string): Promise<Response> {
     if (selectError) return errorResponse("Could not read queued PULT command.", 500);
     if (!candidate) return errorResponse("Command is no longer queued or belongs to another device.", 409);
 
-    if (candidate.action === "browser.execute_plan") {
+    if (!ALLOWED_ACTIONS.has(candidate.action) || !Array.isArray(device.capabilities) || !device.capabilities.includes(candidate.action)) {
+      const message = "This action is not enabled for the paired device.";
+      await db.from("qun_agent_commands").update({
+        status: "failed", error_message: message,
+        completed_at: now, updated_at: now,
+      }).eq("command_id", commandId).eq("device_id", deviceId).eq("status", "queued");
+      return errorResponse(message, 403);
+    }
+    if (candidate.action === "browser.execute_plan" || candidate.action.startsWith("system.")) {
       try {
-        candidate.args = { steps: validateBrowserSteps((candidate.args as Record<string, unknown>)?.steps) };
+        candidate.args = candidate.action === "browser.execute_plan"
+          ? { steps: validateBrowserSteps((candidate.args as Record<string, unknown>)?.steps) }
+          : validateSystemActionArgs(candidate.action, candidate.args);
       } catch (e) {
         const message = (e instanceof Error ? e.message : String(e)).slice(0, 2000);
         await db.from("qun_agent_commands").update({
-          status: "failed", error_message: "Invalid browser plan: " + message,
+          status: "failed", error_message: "Invalid device action: " + message,
           completed_at: now, updated_at: now,
         }).eq("command_id", commandId).eq("device_id", deviceId).eq("status", "queued");
-        return errorResponse("Queued browser plan rejected: " + message, 422);
+        return errorResponse("Queued device action rejected: " + message, 422);
       }
     }
     const leaseUntil = new Date(Date.now() + COMMAND_LEASE_MS).toISOString();
@@ -874,7 +1005,7 @@ async function handlePultApi(req: Request, path: string): Promise<Response> {
       .update({
         status,
         result: status === "succeeded" ? (result ?? {}) : null,
-        error_message: status === "failed" ? (errorMessage || "PULT browser action failed.") : null,
+        error_message: status === "failed" ? (errorMessage || "PULT device action failed.") : null,
         completed_at: now,
         lease_expires_at: null,
         updated_at: now,
@@ -897,6 +1028,14 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
   const path = getRoute(req);
 
+  if (path === "/.well-known/oauth-protected-resource" && req.method === "GET") {
+    return json({
+      resource: "https://qdxjltqlnphvzafapncm.supabase.co/functions/v1/qun-agent-core/mcp",
+      authorization_servers: ["https://qdxjltqlnphvzafapncm.supabase.co/auth/v1"],
+      scopes_supported: ["openid", "profile", "email"],
+      bearer_methods_supported: ["header"],
+    });
+  }
   if (path === "/health" && req.method === "GET") {
     return json({
       name: "QUN Agent Core",
@@ -905,7 +1044,7 @@ Deno.serve(async (req: Request) => {
       transports: ["MCP Streamable HTTP", "Device REST API"],
       endpoints: { mcp: "/mcp", heartbeat: "/agent/heartbeat", next: "/agent/next", result: "/agent/result" },
       authenticationConfigured: {
-        mcp: Boolean(Deno.env.get("QUN_AGENT_MCP_KEY")),
+        mcp: "Supabase OAuth 2.1 (enable in Authentication > OAuth Server)",
         device: Boolean(Deno.env.get("QUN_AGENT_DEVICE_KEY")),
       },
     });
