@@ -23,8 +23,12 @@ const ALLOWED_CAPABILITIES = new Set([
   "browser.read_active_page",
   "browser.open_url",
   "browser.execute_plan",
-  "system.get_info",
-  "system.list_processes",
+]);
+const ALLOWED_AGENT_ACTIONS = new Set([
+  "browser.list_tabs",
+  "browser.read_active_page",
+  "browser.open_url",
+  "browser.execute_plan",
 ]);
 
 const corsHeaders = {
@@ -578,6 +582,7 @@ async function handleAgentApi(req: Request, path: string): Promise<Response> {
       .maybeSingle();
     if (error) return errorResponse("Could not inspect command queue: " + error.message, 500);
     if (!command) return json({ ok: true, command: null, serverTime: new Date().toISOString() });
+    if (!ALLOWED_AGENT_ACTIONS.has(command.action)) return errorResponse("This action is not enabled for the legacy shared-key agent.", 403);
     let validationError: string | null = null;
     if (command.action === "browser.execute_plan") {
       try {
@@ -645,6 +650,7 @@ async function handleAgentApi(req: Request, path: string): Promise<Response> {
       .maybeSingle();
     if (selectError) return errorResponse("Could not read command queue: " + selectError.message, 500);
     if (!candidate) return json({ ok: true, command: null, serverTime: new Date().toISOString() });
+    if (!ALLOWED_AGENT_ACTIONS.has(candidate.action)) return errorResponse("This action is not enabled for the legacy shared-key agent.", 403);
 
     if (candidate.action === "browser.execute_plan") {
       try {
@@ -849,7 +855,7 @@ async function handlePultApi(req: Request, path: string): Promise<Response> {
   const tokenHash = await sha256Hex(token.toLowerCase());
   const { data: device, error: deviceLookupError } = await db
     .from("qun_agent_devices")
-    .select("device_id,platform,revoked_at")
+    .select("device_id,platform,revoked_at,capabilities")
     .eq("device_id", deviceId)
     .eq("token_hash", tokenHash)
     .maybeSingle();
@@ -882,6 +888,9 @@ async function handlePultApi(req: Request, path: string): Promise<Response> {
     if (error) return errorResponse("Could not inspect PULT queue.", 500);
     if (!command) return json({ ok: true, command: null, serverTime: now });
     let validationError: string | null = null;
+    if (!ALLOWED_ACTIONS.has(command.action) || !Array.isArray(device.capabilities) || !device.capabilities.includes(command.action)) {
+      validationError = "This action is not enabled for the paired device.";
+    }
     if (command.action === "browser.execute_plan") {
       try {
         command.args = { steps: validateBrowserSteps((command.args as Record<string, unknown>)?.steps) };
@@ -918,6 +927,14 @@ async function handlePultApi(req: Request, path: string): Promise<Response> {
     if (selectError) return errorResponse("Could not read queued PULT command.", 500);
     if (!candidate) return errorResponse("Command is no longer queued or belongs to another device.", 409);
 
+    if (!ALLOWED_ACTIONS.has(candidate.action) || !Array.isArray(device.capabilities) || !device.capabilities.includes(candidate.action)) {
+      const message = "This action is not enabled for the paired device.";
+      await db.from("qun_agent_commands").update({
+        status: "failed", error_message: message,
+        completed_at: now, updated_at: now,
+      }).eq("command_id", commandId).eq("device_id", deviceId).eq("status", "queued");
+      return errorResponse(message, 403);
+    }
     if (candidate.action === "browser.execute_plan" || candidate.action.startsWith("system.")) {
       try {
         candidate.args = candidate.action === "browser.execute_plan"
