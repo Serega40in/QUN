@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Read-only Windows diagnostics and typed action contract for QUN Control.",
   "scripts": {
-    "check": "node --check src/operations.js && node --check src/system.js && node --check src/agent.js",
+    "check": "node --check src/operations.js && node --check src/system.js && node --check src/agent.js && node --check src/cloud.js && node --check src/worker.js",
     "test": "node --test"
   },
   "engines": {
