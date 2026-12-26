@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const source = readFileSync(new URL("../../supabase/functions/qun-agent-core/index.ts", import.meta.url), "utf8");
+const source = readFileSync(new URL("../../../supabase/functions/qun-agent-core/index.ts", import.meta.url), "utf8");
 
 test("Windows system capabilities are present in the owner-bound Core action allowlist", () => {
   const match = source.match(/const ALLOWED_ACTIONS = new Set\(\[([\s\S]*?)\]\);/);
