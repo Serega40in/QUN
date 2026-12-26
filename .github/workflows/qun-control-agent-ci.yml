@@ -1,0 +1,38 @@
+name: QUN Control Agent CI
+
+on:
+  push:
+    branches:
+      - feat/qun-control-agent-v1
+    paths:
+      - "services/qun-control-agent/**"
+      - ".github/workflows/qun-control-agent-ci.yml"
+  pull_request:
+    paths:
+      - "services/qun-control-agent/**"
+      - ".github/workflows/qun-control-agent-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        working-directory: services/qun-control-agent
+        run: npm ci
+      - name: Run tests
+        working-directory: services/qun-control-agent
+        run: npm test
+      - name: Check syntax
+        working-directory: services/qun-control-agent
+        run: npm run check
