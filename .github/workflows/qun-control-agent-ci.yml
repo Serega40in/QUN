@@ -7,6 +7,7 @@ on:
     paths:
       - "services/qun-control-agent/**"
       - ".github/workflows/qun-control-agent-ci.yml"
+      - "supabase/functions/qun-agent-core/**"
   pull_request:
     paths:
       - "services/qun-control-agent/**"
@@ -16,6 +17,16 @@ permissions:
   contents: read
 
 jobs:
+  core-typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Type-check deployed QUN Agent Core source
+        run: deno check --config supabase/functions/qun-agent-core/deno.json supabase/functions/qun-agent-core/index.ts
+
   test:
     runs-on: ${{ matrix.os }}
     strategy:
