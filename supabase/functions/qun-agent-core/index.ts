@@ -15,12 +15,16 @@ const ALLOWED_ACTIONS = new Set([
   "browser.read_active_page",
   "browser.open_url",
   "browser.execute_plan",
+  "system.get_info",
+  "system.list_processes",
 ]);
 const ALLOWED_CAPABILITIES = new Set([
   "browser.list_tabs",
   "browser.read_active_page",
   "browser.open_url",
   "browser.execute_plan",
+  "system.get_info",
+  "system.list_processes",
 ]);
 
 const corsHeaders = {
@@ -146,6 +150,25 @@ function validateBrowserSteps(raw: unknown): Array<Record<string, unknown>> {
   return steps;
 }
 
+function validateSystemActionArgs(action: string, raw: unknown): Record<string, unknown> {
+  if (!isPlainObject(raw)) throw new Error("System action args must be a JSON object.");
+  if (action === "system.get_info") {
+    if (Object.keys(raw).length !== 0) throw new Error("system.get_info does not accept arguments.");
+    return {};
+  }
+  if (action === "system.list_processes") {
+    if (Object.keys(raw).some((key) => key !== "limit")) {
+      throw new Error("system.list_processes accepts only the limit argument.");
+    }
+    const limit = raw.limit === undefined ? 100 : raw.limit;
+    if (!Number.isInteger(limit) || (limit as number) < 1 || (limit as number) > 100) {
+      throw new Error("limit must be an integer between 1 and 100.");
+    }
+    return { limit };
+  }
+  throw new Error("Unsupported system action.");
+}
+
 const supabaseUrl = Deno.env.get("SUPABASE_URL");
 const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? (() => {
   try {
@@ -187,8 +210,13 @@ async function enqueueAndWait(action: string, args: Record<string, unknown>, own
   if (!ALLOWED_ACTIONS.has(action)) throw new Error("This action is not enabled in the current release.");
   const commandArgs = action === "browser.execute_plan"
     ? { steps: validateBrowserSteps(args.steps) }
+    : action.startsWith("system.")
+    ? validateSystemActionArgs(action, args)
     : args;
-  await requireOnlineDevice(ownerId, deviceId);
+  const device = await requireOnlineDevice(ownerId, deviceId);
+  if (!Array.isArray(device.capabilities) || !device.capabilities.includes(action)) {
+    throw new Error("The paired device does not advertise this capability: " + action);
+  }
 
   const { data: created, error: insertError } = await db
     .from("qun_agent_commands")
@@ -323,6 +351,35 @@ async function createMcpServer(ownerId: string) {
       } catch (e) {
         return textResult(e instanceof Error ? e.message : String(e), true);
       }
+    },
+  );
+
+  server.registerTool(
+    "qun_system_get_info",
+    {
+      title: "Get Windows System Information",
+      description: "Read a limited system inventory from an explicitly paired Windows device. Returns OS, CPU, memory and uptime; it does not change settings or inspect user files.",
+      inputSchema: z.object({ deviceId: z.string().regex(/^[a-z0-9][a-z0-9-]{2,63}$/) }),
+    },
+    async ({ deviceId }) => {
+      try { return textResult(await enqueueAndWait("system.get_info", {}, ownerId, deviceId)); }
+      catch (e) { return textResult(e instanceof Error ? e.message : String(e), true); }
+    },
+  );
+
+  server.registerTool(
+    "qun_system_list_processes",
+    {
+      title: "List Windows Processes",
+      description: "Read the process names, PIDs, memory use and CPU time from an explicitly paired Windows device. Command lines and environment variables are not returned.",
+      inputSchema: z.object({
+        deviceId: z.string().regex(/^[a-z0-9][a-z0-9-]{2,63}$/),
+        limit: z.number().int().min(1).max(100).default(100),
+      }),
+    },
+    async ({ deviceId, limit }) => {
+      try { return textResult(await enqueueAndWait("system.list_processes", { limit }, ownerId, deviceId)); }
+      catch (e) { return textResult(e instanceof Error ? e.message : String(e), true); }
     },
   );
 
@@ -679,6 +736,15 @@ async function handlePultApi(req: Request, path: string): Promise<Response> {
     if (!sessionToken) return errorResponse("QUN ID session is required.", 401);
     const { data: auth, error: authError } = await db.auth.getUser(sessionToken);
     if (authError || !auth.user) return errorResponse("QUN ID session is invalid or expired.", 401);
+    const deviceId = typeof body.deviceId === "string" ? body.deviceId : "qun-android-main";
+    if (!validDeviceId(deviceId)) return errorResponse("Invalid deviceId.");
+    const platform = body.platform === undefined
+      ? (deviceId === "qun-android-main" ? "android" : "browser")
+      : body.platform;
+    if (platform !== "windows" && platform !== "browser" && platform !== "android") {
+      return errorResponse("Unsupported pairing platform.");
+    }
+    const deviceName = typeof body.name === "string" ? body.name.trim().slice(0, 100) : "QUN " + platform;
     const since = new Date(Date.now() - 10 * 60_000).toISOString();
     const { count, error: rateError } = await db.from("qun_agent_pairing_codes")
       .select("code_hash", { count: "exact", head: true }).gt("created_at", since);
@@ -691,14 +757,20 @@ async function handlePultApi(req: Request, path: string): Promise<Response> {
       code_hash: codeHash, owner_id: auth.user.id, expires_at: expiresAt
     });
     if (insertError) return errorResponse("Could not create pairing code.", 500);
-    return json({ ok: true, pairingCode, expiresAt, deviceId: "qun-android-main" }, 201);
+    return json({ ok: true, pairingCode, expiresAt, deviceId, platform, name: deviceName }, 201);
   }
 
   if (path === "/pult/pair") {
     const pairingCode = body.pairingCode;
     const deviceId = body.deviceId;
-    const name = typeof body.name === "string" ? body.name.trim().slice(0, 100) : "PULT Browser";
+    const platform = body.platform === undefined
+      ? (deviceId === "qun-android-main" ? "android" : "browser")
+      : body.platform;
+    const name = typeof body.name === "string" ? body.name.trim().slice(0, 100) : "QUN " + String(platform);
     const version = typeof body.version === "string" ? body.version.slice(0, 40) : VERSION;
+    if (platform !== "windows" && platform !== "browser" && platform !== "android") {
+      return errorResponse("Unsupported pairing platform.");
+    }
     if (typeof pairingCode !== "string" || !/^[a-f0-9]{64}$/i.test(pairingCode)) {
       return errorResponse("A valid single-use pairing code is required.", 401);
     }
@@ -737,19 +809,16 @@ async function handlePultApi(req: Request, path: string): Promise<Response> {
 
     const deviceToken = randomHex(32);
     const tokenHash = await sha256Hex(deviceToken);
-    const capabilities = [
-      "browser.list_tabs",
-      "browser.read_active_page",
-      "browser.open_url",
-      "browser.execute_plan",
-    ];
+    const capabilities = platform === "windows"
+      ? ["system.get_info", "system.list_processes"]
+      : ["browser.list_tabs", "browser.read_active_page", "browser.open_url", "browser.execute_plan"];
     const { data: device, error: deviceError } = await db
       .from("qun_agent_devices")
       .upsert({
         device_id: deviceId,
         owner_id: consumedCode.owner_id,
         name: name || "PULT Chrome",
-        platform: deviceId === "qun-android-main" ? "android" : "browser",
+        platform,
         status: "online",
         version,
         capabilities,
@@ -785,7 +854,7 @@ async function handlePultApi(req: Request, path: string): Promise<Response> {
     .eq("token_hash", tokenHash)
     .maybeSingle();
   if (deviceLookupError) return errorResponse("Could not authenticate PULT device.", 500);
-  if (!device || device.revoked_at || (device.platform !== "browser" && device.platform !== "android")) {
+  if (!device || device.revoked_at || !["browser", "android", "windows"].includes(device.platform)) {
     return errorResponse("PULT device token is invalid or revoked.", 401);
   }
 
@@ -819,6 +888,12 @@ async function handlePultApi(req: Request, path: string): Promise<Response> {
       } catch (e) {
         validationError = e instanceof Error ? e.message : String(e);
       }
+    } else if (command.action.startsWith("system.")) {
+      try {
+        command.args = validateSystemActionArgs(command.action, command.args);
+      } catch (e) {
+        validationError = e instanceof Error ? e.message : String(e);
+      }
     }
     return json({ ok: true, command, validationError, serverTime: now });
   }
@@ -843,16 +918,18 @@ async function handlePultApi(req: Request, path: string): Promise<Response> {
     if (selectError) return errorResponse("Could not read queued PULT command.", 500);
     if (!candidate) return errorResponse("Command is no longer queued or belongs to another device.", 409);
 
-    if (candidate.action === "browser.execute_plan") {
+    if (candidate.action === "browser.execute_plan" || candidate.action.startsWith("system.")) {
       try {
-        candidate.args = { steps: validateBrowserSteps((candidate.args as Record<string, unknown>)?.steps) };
+        candidate.args = candidate.action === "browser.execute_plan"
+          ? { steps: validateBrowserSteps((candidate.args as Record<string, unknown>)?.steps) }
+          : validateSystemActionArgs(candidate.action, candidate.args);
       } catch (e) {
         const message = (e instanceof Error ? e.message : String(e)).slice(0, 2000);
         await db.from("qun_agent_commands").update({
-          status: "failed", error_message: "Invalid browser plan: " + message,
+          status: "failed", error_message: "Invalid device action: " + message,
           completed_at: now, updated_at: now,
         }).eq("command_id", commandId).eq("device_id", deviceId).eq("status", "queued");
-        return errorResponse("Queued browser plan rejected: " + message, 422);
+        return errorResponse("Queued device action rejected: " + message, 422);
       }
     }
     const leaseUntil = new Date(Date.now() + COMMAND_LEASE_MS).toISOString();
@@ -911,7 +988,7 @@ async function handlePultApi(req: Request, path: string): Promise<Response> {
       .update({
         status,
         result: status === "succeeded" ? (result ?? {}) : null,
-        error_message: status === "failed" ? (errorMessage || "PULT browser action failed.") : null,
+        error_message: status === "failed" ? (errorMessage || "PULT device action failed.") : null,
         completed_at: now,
         lease_expires_at: null,
         updated_at: now,
